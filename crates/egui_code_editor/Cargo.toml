@@ -1,0 +1,34 @@
+[package]
+name        = "egui_code_editor"
+version.workspace      = true
+description = "Language-agnostic code editor widget for egui (highlighting, completion, hover, Vim keymap)"
+
+authors.workspace      = true
+categories             = ["gui", "text-editors"]
+edition.workspace      = true
+keywords               = ["egui", "editor"]
+license                = "MIT"
+readme                 = "README.md"
+repository.workspace   = true
+rust-version.workspace = true
+
+# NOTE: No language or app logic here; a language plugs in through the `Language` trait.
+[dependencies]
+egui       = { workspace = true }
+imara-diff = { workspace = true } # `InlineDiff::between`: the line diff
+regex      = { workspace = true } # Vim `/`, the find bar, the search view
+
+# workspace members
+egui_widgets = { workspace = true } # Markdown for hover / completion docs
+
+[features]
+default = []
+# Vim emulation (`Keymap::Vim`): without it, the editor has the Normal keymap only.
+vim = []
+
+[dev-dependencies]
+# `cargo run -p egui_code_editor --example vscode`: the same features as the app, to share its build.
+eframe = { workspace = true, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
+
+[lints]
+workspace = true
