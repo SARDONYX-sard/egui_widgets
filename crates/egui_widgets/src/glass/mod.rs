@@ -1,5 +1,6 @@
 //! Glass controls for forms and editors.
 mod alert_dialog;
+mod palette_editor;
 mod select;
 mod table;
 mod text;
@@ -7,10 +8,6 @@ mod theme {
     pub(super) use egui_glass::{Palette, paint::lerp as interpolate_color};
     pub(super) const fn popup_shadow() -> egui::Shadow {
         egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(52) }
-    }
-    pub(super) fn with_alpha(c: egui::Color32, a: u8) -> egui::Color32 {
-        let [r, g, b, _] = c.to_srgba_unmultiplied();
-        egui::Color32::from_rgba_unmultiplied(r, g, b, a)
     }
     pub(super) fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: egui::Color32) {
         painter.rect_stroke(
@@ -24,13 +21,14 @@ mod theme {
 
 pub use self::{
     alert_dialog::{AlertDialog, AlertDialogChoice},
+    palette_editor::palette_editor,
     select::ComboBox,
     table::TableHead,
     text::{Label, NumberInput, TextEdit, field_label, field_row},
 };
 
 pub use egui_glass::{
-    Palette,
+    Palette, frost,
     widgets::{Button, MenuItem, Switch, icon, icon::Icon, tabs},
 };
 
@@ -40,7 +38,7 @@ pub fn menu_button<R>(
     contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> egui::InnerResponse<Option<R>> {
     let response = ui.add(button);
-    let inner = egui::Popup::menu(&response).show(contents).map(|shown| shown.inner);
+    let inner = egui::Popup::menu(&response).show(frost::menu_contents(contents)).map(|shown| shown.inner);
     egui::InnerResponse::new(inner, response)
 }
 

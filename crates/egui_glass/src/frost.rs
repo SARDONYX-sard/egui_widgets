@@ -49,15 +49,21 @@ impl Source {
     }
 }
 
-fn key() -> Id {
-    Id::unique("egui_glass_frost")
+fn key(ctx: &Context) -> Id {
+    Id::unique("egui_glass_frost").with(ctx.viewport_id())
+}
+
+fn source_for(ctx: &Context) -> Option<Source> {
+    let id = key(ctx);
+    ctx.data(|d| d.get_temp::<Option<Source>>(id)).flatten()
 }
 
 /// Remember the wallpaper the window shows (`None`: something else, nothing to sample).
 pub(crate) fn set_source(ctx: &Context, source: Option<(Rect, Rect, TextureHandle, Color32)>) {
+    let id = key(ctx);
     ctx.data_mut(|d| match source {
-        Some((screen, uv, texture, glass)) => d.insert_temp(key(), Some(Source { screen, uv, texture, glass })),
-        None => d.insert_temp::<Option<Source>>(key(), None),
+        Some((screen, uv, texture, glass)) => d.insert_temp(id, Some(Source { screen, uv, texture, glass })),
+        None => d.insert_temp::<Option<Source>>(id, None),
     });
 }
 
@@ -66,7 +72,7 @@ pub(crate) fn set_source(ctx: &Context, source: Option<(Rect, Rect, TextureHandl
 pub fn paint_sheet(painter: &Painter, rect: Rect, radius: CornerRadius) {
     let ctx = painter.ctx();
     let p = Palette::get(ctx);
-    let source = ctx.data(|d| d.get_temp::<Option<Source>>(key())).flatten();
+    let source = source_for(ctx);
 
     match source {
         Some(s) => {
@@ -88,7 +94,7 @@ pub fn paint_sheet(painter: &Painter, rect: Rect, radius: CornerRadius) {
 /// Screen-aligned, already smooth wallpaper, without the main window's dark tint.
 /// Returns no shape for pictures or OS backdrops: those cannot be blurred here.
 pub(crate) fn optical_source(ctx: &Context, rect: Rect, radius: CornerRadius) -> Option<egui::Shape> {
-    let s = ctx.data(|d| d.get_temp::<Option<Source>>(key())).flatten()?;
+    let s = source_for(ctx)?;
     Some(RectShape::filled(rect, radius, Color32::WHITE).with_texture(s.texture.id(), s.sample_uv(rect)).into())
 }
 
@@ -113,7 +119,7 @@ pub fn paint_surface(painter: &Painter, rect: Rect, radius: CornerRadius) {
     if let Some((_, panel, alpha)) = picture(ctx)
         && alpha >= 0.99
         && p.panel_blur > 0.0
-        && let Some(source) = ctx.data(|d| d.get_temp::<Option<Source>>(key())).flatten()
+        && let Some(source) = source_for(ctx)
     {
         painter.add(RectShape::filled(rect, radius, Color32::WHITE).with_texture(panel.id(), source.sample_uv(rect)));
         painter.rect_filled(rect, radius, source.glass);
@@ -155,7 +161,7 @@ fn material<R>(ui: &mut egui::Ui, margin: egui::Margin, add: impl FnOnce(&mut eg
         let ctx = ui.ctx();
         let p = Palette::get(ctx);
         let radius = CornerRadius::same(p.menu_radius.min(18));
-        let source = ctx.data(|d| d.get_temp::<Option<Source>>(key())).flatten();
+        let source = source_for(ctx);
         let texture = ctx.data(|d| d.get_temp::<Option<TextureHandle>>(Id::unique("ambient_menu_picture"))).flatten();
         let [r, g, b, _] = p.glass_strong.to_srgba_unmultiplied();
         let tint = Color32::from_rgb(r, g, b);

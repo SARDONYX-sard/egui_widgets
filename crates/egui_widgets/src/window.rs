@@ -98,6 +98,7 @@ impl Modal {
             .fixed_size(size)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
+                egui_glass::frost::paint_sheet(ui.painter(), ui.max_rect(), egui::CornerRadius::same(6));
                 let inner = content(ui);
                 // A window takes the size of its contents, and is centered with that: however little
                 // they are, it stays large and in the center.
@@ -263,6 +264,14 @@ pub fn quick_pick_window<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetT
     window_near_pointer(ctx, title).collapsible(false).resizable(false).default_width(460.0)
 }
 
+fn glass_frame(ctx: &egui::Context) -> egui::Frame {
+    let p = egui_glass::Palette::get(ctx);
+    egui::Frame::window(&ctx.global_style())
+        .fill(p.glass_strong)
+        .stroke(egui::Stroke::new(1.0, p.glass_border))
+        .corner_radius(12)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,12 +395,4 @@ mod tests {
         let at = place(pos2(500.0, 400.0), huge, SCREEN);
         assert!(SCREEN.contains_rect(Rect::from_min_size(at, huge)));
     }
-}
-
-fn glass_frame(ctx: &egui::Context) -> egui::Frame {
-    let p = egui_glass::Palette::get(ctx);
-    egui::Frame::window(&ctx.global_style())
-        .fill(p.glass_strong)
-        .stroke(egui::Stroke::new(1.0, p.glass_border))
-        .corner_radius(12)
 }

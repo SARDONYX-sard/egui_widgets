@@ -9,7 +9,7 @@ use super::{
     Button,
     icon::{Icon, paint_icon},
     text::TextEdit,
-    theme::{Palette, interpolate_color, paint_focus_ring, popup_shadow, with_alpha},
+    theme::{Palette, interpolate_color, paint_focus_ring, popup_shadow},
 };
 
 /// What the button has beside its text: the padding, the chevron.
@@ -349,13 +349,11 @@ impl ComboBox {
             .close_behavior(self.close_behavior.unwrap_or_default())
             .frame(
                 egui::Frame::NONE
-                    .fill(theme.glass_strong)
-                    .inner_margin(egui::Margin::same(4))
-                    .corner_radius(egui::CornerRadius::same(theme.menu_radius))
-                    .stroke(egui::Stroke::new(1.0_f32, with_alpha(theme.text, 26)))
+                    .inner_margin(ui.spacing().menu_margin)
+                    .corner_radius(theme.menu_radius)
                     .shadow(popup_shadow()),
             )
-            .show(|ui: &mut egui::Ui| {
+            .show(super::frost::menu_contents(|ui: &mut egui::Ui| {
                 let popup_width = self.menu_width(width, 144.0);
                 ui.set_min_width(popup_width);
                 ui.set_max_width(popup_width);
@@ -363,7 +361,7 @@ impl ComboBox {
                     Some(height) => egui::ScrollArea::vertical().max_height(height).show(ui, menu_contents).inner,
                     None => menu_contents(ui),
                 })
-            })
+            }))
             .map(|inner| inner.inner);
 
         egui::InnerResponse::new(inner, response)
@@ -433,10 +431,8 @@ impl ComboBox {
             .close_behavior(self.close_behavior.unwrap_or_default())
             .frame(
                 egui::Frame::NONE
-                    .fill(theme.glass_strong)
-                    .inner_margin(egui::Margin::same(8))
-                    .corner_radius(egui::CornerRadius::same((f32::from(theme.menu_radius) + 2.0).round() as u8))
-                    .stroke(egui::Stroke::new(1.0_f32, theme.line))
+                    .inner_margin(ui.spacing().menu_margin)
+                    .corner_radius(theme.menu_radius)
                     .shadow(popup_shadow()),
             );
 
@@ -445,7 +441,7 @@ impl ComboBox {
 
         let mut search_text = ui.memory_mut(|mem| mem.data.get_temp::<String>(search_id).unwrap_or_default());
 
-        popup.show(|ui| {
+        popup.show(super::frost::menu_contents(|ui| {
             let popup_width = self.menu_width(trigger_rect.width(), 180.0);
             ui.set_min_width(popup_width);
             ui.set_max_width(popup_width);
@@ -499,7 +495,7 @@ impl ComboBox {
                     }
                 });
             });
-        });
+        }));
 
         ui.memory_mut(|mem| {
             if search_text.is_empty() {

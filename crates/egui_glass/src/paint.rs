@@ -56,14 +56,16 @@ pub fn wallpaper_image(p: &Palette) -> ColorImage {
 
 /// The wallpaper as a texture, cached for the palette.
 pub fn wallpaper_texture(ctx: &egui::Context, p: &Palette) -> TextureHandle {
-    let key =
-        egui::Id::unique(("glass_wallpaper", Palette::hex(p.wall1), Palette::hex(p.wall2), Palette::hex(p.wall3)))
-            .with((Palette::hex(p.wall4), Palette::hex(p.wall_base)));
-    if let Some(t) = ctx.data(|d| d.get_temp::<TextureHandle>(key)) {
-        return t;
+    // A color drag can create hundreds of intermediate palettes. Retain only the current one.
+    let key = egui::Id::unique("glass_wallpaper");
+    let colors = [p.wall1, p.wall2, p.wall3, p.wall4, p.wall_base];
+    if let Some((cached, texture)) = ctx.data(|d| d.get_temp::<([Color32; 5], TextureHandle)>(key))
+        && cached == colors
+    {
+        return texture;
     }
     let t = ctx.load_texture("glass_wallpaper", wallpaper_image(p), TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(key, t.clone()));
+    ctx.data_mut(|d| d.insert_temp(key, (colors, t.clone())));
     t
 }
 

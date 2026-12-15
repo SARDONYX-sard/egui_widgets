@@ -53,11 +53,11 @@ pub(crate) fn context_menu(
     }
     let selection = &*menu_selection;
     let mut action = None;
-    response.context_menu(|ui| {
+    response.context_menu(egui_widgets::glass::frost::menu_contents(|ui| {
         let symbol = menu_target.as_ref().map(|(pos, document)| (*pos, document.as_str()));
         let menu = MenuContext { symbol, has_selection: !selection.is_empty() };
         action = context_menu::contents(ui, labels, menu);
-    });
+    }));
     action
 }
 
