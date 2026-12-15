@@ -26,6 +26,21 @@ fn menu_rows<R>(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui) -> R
     ui.scope_builder(egui::UiBuilder::new().ui_stack_info(info), add_contents).inner
 }
 
+/// Only the menu rows scroll; the search field and glass frame stay fixed.
+fn scroll_items<R>(
+    ui: &mut egui::Ui,
+    max_height: f32,
+    reset: bool,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let mut area =
+        egui::ScrollArea::vertical().id_salt("combo_items").max_height(max_height).auto_shrink([false, true]);
+    if reset {
+        area = area.vertical_scroll_offset(0.0);
+    }
+    area.show(ui, |ui| menu_rows(ui, add_contents)).inner
+}
+
 /// A drop-down menu, like [`egui::ComboBox`].
 ///
 /// Inside [`Self::show_ui`], use `ui.add(Button::selectable(selected, text))` for items
@@ -288,30 +303,78 @@ impl ComboBox {
         ui: &mut egui::Ui,
         menu_contents: impl FnOnce(&mut egui::Ui) -> R,
     ) -> egui::InnerResponse<Option<R>> {
-        let theme = Palette::get(ui.ctx());
+        let height = self.height.unwrap_or(ui.spacing().combo_height);
+        self.show_popup(ui, |ui| scroll_items(ui, height, false, menu_contents))
+    }
 
+    /// Keep the popup frame outside the scrolling viewport.
+    fn show_popup<R>(
+        self,
+        ui: &mut egui::Ui,
+        menu_contents: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> egui::InnerResponse<Option<R>> {
+        let theme = Palette::get(ui.ctx());
         let width = self.trigger_width(ui, &theme);
         let menu_width = self.menu_width(width, 0.0);
+        let id = ui.make_persistent_id(self.id_salt);
+        let popup_id = id.with("popup");
+        let is_open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+        let (_, rect) = ui.allocate_space(egui::vec2(width, self.trigger_height));
+        let response = ui.interact(rect, id, egui::Sense::click());
+        let visuals = if is_open { &ui.visuals().widgets.open } else { ui.style().interact(&response) };
+        let padding = ui.spacing().button_padding;
+        let icon_width = ui.spacing().icon_width;
+        let icon_spacing = ui.spacing().icon_spacing;
         let text = if self.selected_text.is_empty() { self.placeholder.color(theme.text2) } else { self.selected_text };
-        let mut combo = egui::ComboBox::from_id_salt(self.id_salt).width(width).selected_text(text).truncate();
-        if let Some(height) = self.height {
-            combo = combo.height(height);
+        let text_value = text.text().to_owned();
+        let galley = text.into_galley(
+            ui,
+            Some(egui::TextWrapMode::Truncate),
+            (width - 2.0 * padding.x - icon_width - icon_spacing).max(0.0),
+            egui::TextStyle::Button,
+        );
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            painter.rect(
+                rect.expand(visuals.expansion),
+                visuals.corner_radius,
+                visuals.weak_bg_fill,
+                visuals.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+            let center = egui::pos2(rect.right() - padding.x - icon_width * 0.5, rect.center().y);
+            let half = icon_width * 0.35;
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    center + egui::vec2(-half, -icon_width * 0.225),
+                    center + egui::vec2(half, -icon_width * 0.225),
+                    center + egui::vec2(0.0, icon_width * 0.225),
+                ],
+                visuals.fg_stroke.color,
+                egui::Stroke::NONE,
+            ));
+            painter.galley(
+                egui::pos2(rect.left() + padding.x, rect.center().y - galley.size().y * 0.5),
+                galley,
+                visuals.text_color(),
+            );
         }
-        if let Some(behavior) = self.close_behavior {
-            combo = combo.close_behavior(behavior);
-        }
-        ui.scope(|ui| {
-            ui.spacing_mut().interact_size.y = self.trigger_height;
-            ui.set_max_width(width);
-            combo.show_ui(
-                ui,
-                super::frost::menu_contents(|ui| {
-                    ui.set_width(menu_width.min(ui.ctx().content_rect().width()));
-                    menu_rows(ui, menu_contents)
-                }),
-            )
-        })
-        .inner
+        response.widget_info(|| {
+            let mut info = egui::WidgetInfo::new(egui::Role::ComboBox);
+            info.enabled = ui.is_enabled();
+            info.current_text_value = Some(text_value.clone());
+            info
+        });
+        let inner = egui::Popup::menu(&response)
+            .id(popup_id)
+            .width(menu_width.min(ui.ctx().content_rect().width()))
+            .close_behavior(self.close_behavior.unwrap_or(egui::PopupCloseBehavior::CloseOnClick))
+            .show(super::frost::menu_contents(|ui| {
+                ui.set_width(menu_width.min(ui.ctx().content_rect().width()));
+                menu_contents(ui)
+            }))
+            .map(|r| r.inner);
+        egui::InnerResponse::new(inner, response)
     }
 
     fn show_searchable_index<Text: Into<egui::WidgetText>>(
@@ -332,9 +395,10 @@ impl ComboBox {
 
         let mut search_text = ui.memory_mut(|mem| mem.data.get_temp::<String>(search_id).unwrap_or_default());
 
+        let height = self.height.unwrap_or(ui.spacing().combo_height);
         let mut trigger = self
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show_ui_impl(ui, |ui| {
+            .show_popup(ui, |ui| {
                 let input_width = ui.available_width();
                 let mut input = TextEdit::singleline(&mut search_text).desired_width(input_width);
                 if let Some(hint) = hint {
@@ -347,40 +411,44 @@ impl ComboBox {
 
                 ui.add_space(4.0);
 
-                let query = search_text.as_str();
-                let filtered: Vec<(usize, egui::WidgetText)> = (0..len)
-                    .map(|i| (i, get(i).into()))
-                    .filter(|(_, text)| crate::text::contains_ignore_case(text.text(), query))
-                    .collect();
+                let reset_scroll = input_resp.changed();
+                let items_height = (height - input_resp.rect.height() - 4.0 - ui.spacing().item_spacing.y).max(0.0);
+                scroll_items(ui, items_height, reset_scroll, |ui| {
+                    let query = search_text.as_str();
+                    let filtered: Vec<(usize, egui::WidgetText)> = (0..len)
+                        .map(|i| (i, get(i).into()))
+                        .filter(|(_, text)| crate::text::contains_ignore_case(text.text(), query))
+                        .collect();
 
-                let typed = search_text.trim().to_owned();
-                let can_create =
-                    !typed.is_empty() && !filtered.iter().any(|(_, text)| text.text().eq_ignore_ascii_case(&typed));
-                if let Some((create_label, created)) = creatable.as_mut().filter(|_| can_create) {
-                    let row = menu_rows(ui, |ui| {
-                        ui.add(Button::selectable(false, format!("{create_label}: {typed}"))).clicked()
-                    });
-                    if row || (input_resp.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))) {
-                        **created = Some(typed);
-                        search_text.clear();
-                        close = true;
-                        changed = true;
+                    let typed = search_text.trim().to_owned();
+                    let can_create =
+                        !typed.is_empty() && !filtered.iter().any(|(_, text)| text.text().eq_ignore_ascii_case(&typed));
+                    if let Some((create_label, created)) = creatable.as_mut().filter(|_| can_create) {
+                        let row = menu_rows(ui, |ui| {
+                            ui.add(Button::selectable(false, format!("{create_label}: {typed}"))).clicked()
+                        });
+                        if row || (input_resp.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))) {
+                            **created = Some(typed);
+                            search_text.clear();
+                            close = true;
+                            changed = true;
+                            return;
+                        }
+                    } else if filtered.is_empty() {
+                        let text = egui::RichText::new(no_results.text()).color(theme.text2).size(13.0);
+                        ui.label(text);
                         return;
                     }
-                } else if filtered.is_empty() {
-                    let text = egui::RichText::new(no_results.text()).color(theme.text2).size(13.0);
-                    ui.label(text);
-                    return;
-                }
 
-                for (i, text) in filtered {
-                    if ui.add(Button::selectable(i == *selected, text)).clicked() {
-                        changed |= *selected != i;
-                        *selected = i;
-                        search_text.clear();
-                        close = true;
+                    for (i, text) in filtered {
+                        if ui.add(Button::selectable(i == *selected, text)).clicked() {
+                            changed |= *selected != i;
+                            *selected = i;
+                            search_text.clear();
+                            close = true;
+                        }
                     }
-                }
+                });
             })
             .response;
 
