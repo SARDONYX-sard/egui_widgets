@@ -6,9 +6,9 @@ use egui::{Color32, CornerRadius, FontId, Margin, Shadow, Stroke, Style, TextSty
 use super::Palette;
 
 impl Palette {
-    fn style(&self, base: &Style) -> Style {
+    fn style(&self, base: &Style, mut v: Visuals) -> Style {
         let mut s = base.clone();
-        let mut v = if self.dark { Visuals::dark() } else { Visuals::light() };
+        v.dark_mode = self.dark;
         let r7 = CornerRadius::same(7);
         v.override_text_color = Some(self.text);
         v.weak_text_color = Some(self.text3);
@@ -101,9 +101,20 @@ impl Palette {
             let a = (f32::from(a) * opacity.clamp(0.0, 2.0)).clamp(0.0, 255.0).round() as u8;
             p.glass = Color32::from_rgba_unmultiplied(r, g, b, a);
         }
+        let defaults = |p: Self| if p.dark { Visuals::dark() } else { Visuals::light() };
+        Self::install_pair(ctx, light, dark, defaults(light), defaults(dark));
+    }
+
+    /// Layer a fixed glass palette over host visuals. Non-glass settings such as code
+    /// backgrounds, striping and disabled opacity retain the host's values.
+    pub fn install_over(self, ctx: &egui::Context, visuals: Visuals) {
+        Self::install_pair(ctx, self, self, visuals.clone(), visuals);
+    }
+
+    fn install_pair(ctx: &egui::Context, light: Self, dark: Self, light_base: Visuals, dark_base: Visuals) {
         let base = ctx.global_style();
-        ctx.set_style_of(Theme::Light, light.style(&base));
-        ctx.set_style_of(Theme::Dark, dark.style(&base));
+        ctx.set_style_of(Theme::Light, light.style(&base, light_base));
+        ctx.set_style_of(Theme::Dark, dark.style(&base, dark_base));
         // A fixed theme decides the mode; two palettes follow the OS.
         let pref = if light == dark {
             if light.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light }

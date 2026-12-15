@@ -119,19 +119,56 @@ impl Widget for Switch<'_> {
             let t = ui.ctx().animate_bool_with_time(resp.id, *self.on, 0.18);
             let tr = egui::Rect::from_min_size(pos2(rect.left(), rect.center().y - track.y / 2.0), track);
             let painter = ui.painter();
-            let fill = crate::paint::lerp(p.control, p.accent, t);
             let enabled = ui.is_enabled();
-            let fill = if enabled { fill } else { fill.gamma_multiply(0.4) };
-            painter.rect_filled(tr, CornerRadius::same(11), fill);
-            let knob_x = egui::lerp((tr.left() + 11.0)..=(tr.right() - 11.0), t);
-            let c = pos2(knob_x, tr.center().y);
-            painter.circle_filled(c + vec2(0.0, 0.5), 9.5, Color32::from_black_alpha(55));
-            painter.circle_filled(c, 9.0, Color32::WHITE);
+            let press = ui.ctx().animate_bool_with_time(resp.id.with("press"), resp.is_pointer_button_down_on(), 0.11);
+            let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), 0.14);
+            paint_switch(painter, &p, tr, t, press, hover);
+            if resp.has_focus() {
+                painter.rect_stroke(tr.expand(2.0), 13, Stroke::new(1.5, p.accent), egui::StrokeKind::Outside);
+            }
+            if enabled && resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
             let text_color = if enabled { p.text2 } else { p.text3 };
             painter.galley(pos2(tr.right() + gap, rect.center().y - galley.size().y / 2.0), galley, text_color);
         }
         resp
     }
+}
+
+/// Translucent capsule with a recessed track and a raised, illuminated lens.
+fn paint_switch(painter: &egui::Painter, p: &Palette, tr: egui::Rect, t: f32, press: f32, hover: f32) {
+    let white = Color32::from_white_alpha;
+    let black = Color32::from_black_alpha;
+    let rim = if p.dark { white(66) } else { black(45) };
+    let neutral = if p.dark { white(44) } else { black(40) };
+    let track = crate::paint::lerp(neutral, p.accent, t);
+    painter.rect_filled(tr.translate(vec2(0.0, 0.7)), 11, white(24));
+    painter.rect_filled(tr, 11, track);
+    painter.rect_stroke(tr, 11, Stroke::new(0.8, rim), egui::StrokeKind::Inside);
+    painter.with_clip_rect(tr.with_max_y(tr.center().y)).rect_stroke(
+        tr.shrink(0.8),
+        10,
+        Stroke::new(1.2, black(42)),
+        egui::StrokeKind::Inside,
+    );
+    painter.rect_filled(tr.shrink(1.0), 10, white(22).gamma_multiply(hover));
+
+    // Keep the outer edge anchored while the thumb widens on press.
+    let inset = press.mul_add(1.8, 11.0);
+    let x = egui::lerp((tr.left() + inset)..=(tr.right() - inset), t);
+    let lens = egui::Rect::from_center_size(pos2(x, tr.center().y), vec2(press.mul_add(3.6, 18.0), 18.0));
+    painter.rect_filled(lens.translate(vec2(0.0, 1.2)).expand(0.8), 10, black(42));
+    painter.rect_filled(lens.translate(vec2(0.0, 0.6)).expand(0.3), 10, black(55));
+    painter.rect_filled(lens, 9, white(210));
+    painter.rect_stroke(lens, 9, Stroke::new(1.0, white(245)), egui::StrokeKind::Inside);
+    painter.with_clip_rect(lens.with_max_y(lens.center().y)).rect_filled(lens.shrink(1.2), 8, white(115));
+    painter.with_clip_rect(lens.with_min_y(lens.center().y)).rect_stroke(
+        lens.shrink(1.0),
+        8,
+        Stroke::new(1.2, track.gamma_multiply(0.33)),
+        egui::StrokeKind::Inside,
+    );
 }
 
 /// The field's height in points.
@@ -199,4 +236,42 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: impl Into<WidgetText>) -
         ui.checkbox(checked, label)
     })
     .inner
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switch_has_a_stable_track_and_a_clickable_label() {
+        for palette in [Palette::light(), Palette::dark()] {
+            let ctx = egui::Context::default();
+            palette.install_over(&ctx, egui::Visuals::default());
+            let mut on = false;
+            let mut bounds = egui::Rect::NOTHING;
+            for pressed in [None, Some(true), Some(false), None] {
+                let mut input = egui::RawInput::default();
+                if let Some(pressed) = pressed {
+                    let pos = bounds.right_center() - vec2(4.0, 0.0);
+                    input.events.push(egui::Event::PointerMoved(pos));
+                    input.events.push(egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+                ctx.run_ui(input, |ui| {
+                    let response = ui.add(Switch::new(&mut on, "Auto run"));
+                    if bounds.is_positive() {
+                        assert_eq!(bounds, response.rect);
+                    }
+                    bounds = response.rect;
+                    assert!(bounds.width() > 36.0 && bounds.height() >= 22.0);
+                })
+                .drop_without_applying_deltas();
+            }
+            assert!(on);
+        }
+    }
 }
