@@ -6,9 +6,6 @@ mod table;
 mod text;
 mod theme {
     pub(super) use egui_glass::{Palette, paint::lerp as interpolate_color};
-    pub(super) const fn popup_shadow() -> egui::Shadow {
-        egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: egui::Color32::from_black_alpha(52) }
-    }
     pub(super) fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: egui::Color32) {
         painter.rect_stroke(
             rect.expand(1.0),
@@ -19,17 +16,17 @@ mod theme {
     }
 }
 
+pub use egui_glass::{
+    GlassWindow, Palette, frost,
+    widgets::{Button, MenuItem, Switch, icon, icon::Icon, tabs},
+};
+
 pub use self::{
     alert_dialog::{AlertDialog, AlertDialogChoice},
     palette_editor::palette_editor,
     select::ComboBox,
     table::TableHead,
     text::{Label, NumberInput, TextEdit, field_label, field_row},
-};
-
-pub use egui_glass::{
-    Palette, frost,
-    widgets::{Button, MenuItem, Switch, icon, icon::Icon, tabs},
 };
 
 pub fn menu_button<R>(

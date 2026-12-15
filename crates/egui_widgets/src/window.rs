@@ -39,7 +39,7 @@ impl Modal {
             title: title.into(),
             to_top: false,
             size: Vec2::new(0.85, 0.85),
-            overlay_alpha: 160,
+            overlay_alpha: 145,
             close_on_escape: true,
         }
     }
@@ -75,37 +75,15 @@ impl Modal {
 
     /// Returns what `content` returned, unless it is closed.
     pub fn show<R>(self, ctx: &egui::Context, open: &mut bool, content: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
-        if !*open {
-            return None;
-        }
-        let esc = self.close_on_escape && ctx.input(|input| input.key_pressed(egui::Key::Escape));
-        // A dialog over it has that `Esc`.
-        let esc_is_for_this = ctx.memory(|memory| memory.focused().is_none() && memory.top_modal_layer().is_none());
-        if modal_overlay(ctx, self.overlay_alpha).clicked() || (esc && esc_is_for_this) {
-            *open = false;
-            return None;
-        }
-        let id = egui::Id::NULL.with(("modal", self.title.text()));
-        if self.to_top {
-            ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
-        }
+        let title = self.title.text();
         let size = ctx.content_rect().size() * self.size;
-        egui::Window::new(self.title)
-            .frame(glass_frame(ctx))
-            .id(id)
-            .open(open)
-            .collapsible(false)
-            .fixed_size(size)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .show(ctx, |ui| {
-                egui_glass::frost::paint_sheet(ui.painter(), ui.max_rect(), egui::CornerRadius::same(6));
-                let inner = content(ui);
-                // A window takes the size of its contents, and is centered with that: however little
-                // they are, it stays large and in the center.
-                ui.allocate_space(ui.available_size());
-                inner
-            })
-            .and_then(|response| response.inner)
+        let dialog = egui_glass::GlassWindow::new(title, title)
+            .size(size.x, size.y)
+            .overlay()
+            .backdrop_alpha(self.overlay_alpha)
+            .close_on_escape(self.close_on_escape && ctx.memory(|m| m.focused().is_none()));
+        let dialog = if self.to_top { dialog.bring_to_front(ctx) } else { dialog };
+        dialog.show(ctx, open, content)
     }
 }
 
@@ -118,19 +96,6 @@ pub fn show_modal<R>(
     content: impl FnOnce(&mut egui::Ui) -> R,
 ) -> Option<R> {
     Modal::new(title).show(ctx, open, content)
-}
-
-/// Draws the dimmed backdrop. The response tells whether it was clicked.
-fn modal_overlay(ctx: &egui::Context, alpha: u8) -> egui::Response {
-    egui::Area::new(egui::Id::NULL.with("modal_overlay"))
-        .order(egui::Order::Background)
-        .fixed_pos(ctx.content_rect().min)
-        .show(ctx, |ui| {
-            let rect = ui.ctx().content_rect();
-            ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(alpha));
-            ui.allocate_response(rect.size(), egui::Sense::click())
-        })
-        .inner
 }
 
 /// A bar to drag up and down, between two parts of a window. Returns how far it was dragged.

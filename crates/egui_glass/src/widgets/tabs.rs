@@ -33,7 +33,8 @@ pub fn tabs<T: Copy + PartialEq>(ui: &mut Ui, salt: &str, current: &mut T, items
                         f32::INFINITY,
                         egui::TextStyle::Button,
                     );
-                    let (rect, tab) = ui.allocate_exact_size(galley.size() + vec2(22.0, 10.0), Sense::click());
+                    let (rect, tab) = ui
+                        .allocate_exact_size((galley.size() + vec2(26.0, 12.0)).max(vec2(56.0, 32.0)), Sense::click());
                     let selected = previous == value;
                     tab.widget_info(|| {
                         egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), selected, label)

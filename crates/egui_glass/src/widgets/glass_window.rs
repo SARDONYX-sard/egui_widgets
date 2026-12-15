@@ -27,6 +27,8 @@ pub struct GlassWindow {
     backdrop_rect: Option<Rect>,
     overlay: bool,
     scroll: bool,
+    close_on_escape: bool,
+    backdrop_alpha: u8,
 }
 
 impl GlassWindow {
@@ -43,6 +45,8 @@ impl GlassWindow {
             backdrop_rect: None,
             overlay: false,
             scroll: false,
+            close_on_escape: true,
+            backdrop_alpha: 145,
         }
     }
 
@@ -79,6 +83,24 @@ impl GlassWindow {
     #[inline]
     pub const fn tall(mut self) -> Self {
         self.tall = true;
+        self
+    }
+
+    /// Keep Escape available to embedded editors.
+    pub const fn close_on_escape(mut self, enabled: bool) -> Self {
+        self.close_on_escape = enabled;
+        self
+    }
+
+    /// Override the modal dimming strength.
+    pub const fn backdrop_alpha(mut self, alpha: u8) -> Self {
+        self.backdrop_alpha = alpha;
+        self
+    }
+
+    /// Bring an already open dialog to the front.
+    pub fn bring_to_front(self, ctx: &Context) -> Self {
+        ctx.move_to_top(egui::Modal::default_area(self.id).layer());
         self
     }
 
@@ -139,6 +161,22 @@ impl GlassWindow {
         self.show_window(ctx, open, frame, size, add)
     }
 
+    /// A compact confirmation dialog whose height follows its content.
+    pub fn prompt<R>(ctx: &Context, id: Id, add: impl FnOnce(&mut Ui) -> R) -> egui::ModalResponse<R> {
+        let mut material = None;
+        let response = egui::Modal::new(id)
+            .frame(glass_frame(ctx))
+            .backdrop_color(Color32::from_black_alpha(145))
+            .show(ctx, |ui| {
+                material = Some(reserve_material(ui));
+                add(ui)
+            });
+        if let Some((painter, slot)) = material {
+            paint_material(ctx, &painter, slot, response.response.rect, true);
+        }
+        response
+    }
+
     /// Shows a regular, resizable window.
     fn show_window<R>(
         &self,
@@ -190,7 +228,7 @@ impl GlassWindow {
             *open = false;
         }
 
-        if response.as_ref().is_some_and(|r| escape_closes(ctx, r.response.layer_id)) {
+        if self.close_on_escape && response.as_ref().is_some_and(|r| escape_closes(ctx, r.response.layer_id)) {
             *open = false;
         }
 
@@ -213,7 +251,7 @@ impl GlassWindow {
         ctx.layer_painter(area.layer()).with_clip_rect(backdrop).rect_filled(
             backdrop,
             0.0,
-            Color32::from_black_alpha(145),
+            Color32::from_black_alpha(self.backdrop_alpha),
         );
 
         let response =
@@ -239,7 +277,17 @@ impl GlassWindow {
             paint_material(ctx, &painter, slot, response.response.rect, true);
         }
 
-        if close || response.should_close() {
+        // egui registers the top modal at the end of its first frame.
+        let first_escape = self.close_on_escape
+            && !response.any_popup_open
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        if close
+            || first_escape
+            || response.backdrop_response.clicked()
+            || response.response.should_close()
+            || (self.close_on_escape && response.should_close())
+        {
             *open = false;
         }
 

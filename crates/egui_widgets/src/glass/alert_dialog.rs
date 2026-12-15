@@ -116,7 +116,7 @@ impl<'a> AlertDialog<'a> {
     /// Draws it, for each frame it is open. `Some`: it was answered, and is to close.
     pub fn show(self, ctx: &egui::Context) -> Option<AlertDialogChoice> {
         let id = egui::Id::NULL.with(("alert_dialog", self.title));
-        let response = egui::Modal::new(id).show(ctx, |ui| self.contents(ui));
+        let response = super::GlassWindow::prompt(ctx, id, |ui| self.contents(ui));
         if response.inner == Some(AlertDialogChoice::Action) {
             return response.inner;
         }

@@ -124,14 +124,21 @@ impl Button {
     }
 }
 
-impl Widget for Button {
-    fn ui(self, ui: &mut Ui) -> Response {
-        if self.selectable
-            && ui.stack().iter().any(|frame| frame.tags().get_downcast::<bool>("glass::combo_item").is_some())
-        {
-            return ui.add(super::MenuItem::new(self.text).selected(self.selected));
-        }
-        let p = Palette::get(ui.ctx());
+struct ButtonLayout {
+    size: egui::Vec2,
+    content: egui::Vec2,
+    image_size: egui::Vec2,
+    gap: f32,
+    galley: std::sync::Arc<egui::Galley>,
+}
+
+impl Button {
+    /// Measure using the same glyph, font and padding as the painted control.
+    pub fn desired_size(&self, ui: &Ui) -> egui::Vec2 {
+        self.layout(ui).size
+    }
+
+    fn layout(&self, ui: &Ui) -> ButtonLayout {
         let (h, pad, style): (f32, f32, TextStyle) =
             if self.small { (Self::SMALL_ICON_WIDTH, 5.0, TextStyle::Small) } else { (28.0, 10.0, TextStyle::Button) };
         let (wrap, limit) = if self.truncate || self.full_width {
@@ -142,7 +149,7 @@ impl Widget for Button {
         } else {
             (egui::TextWrapMode::Extend, f32::INFINITY)
         };
-        let galley = self.text.into_galley(ui, Some(wrap), limit, style);
+        let galley = self.text.clone().into_galley(ui, Some(wrap), limit, style);
         let image_size = if self.glyph.is_some() {
             egui::Vec2::splat(if self.small { 14.0 } else { 16.0 })
         } else {
@@ -158,6 +165,19 @@ impl Widget for Button {
             f32::mul_add(pad, 2.0, content.x)
         };
         let size = vec2(width, h.max(content.y + 6.0)).max(self.min_size);
+        ButtonLayout { size, content, image_size, gap, galley }
+    }
+}
+
+impl Widget for Button {
+    fn ui(self, ui: &mut Ui) -> Response {
+        if self.selectable
+            && ui.stack().iter().any(|frame| frame.tags().get_downcast::<bool>("glass::combo_item").is_some())
+        {
+            return ui.add(super::MenuItem::new(self.text).selected(self.selected));
+        }
+        let p = Palette::get(ui.ctx());
+        let ButtonLayout { size, content, image_size, gap, galley } = self.layout(ui);
         let (rect, resp) = ui.allocate_exact_size(size, self.sense);
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), galley.text()));
         if !ui.is_rect_visible(rect) {
@@ -221,5 +241,26 @@ impl Widget for Button {
         let pos = egui::pos2(left + image_size.x + gap, rect.center().y - galley.size().y / 2.0);
         ui.painter().galley(pos, galley, dim(text_color));
         resp
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn measured_actions_fit_their_full_label_and_use_the_requested_height() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            for text in ["Auto Detect", "Normalize", "Import/Export"] {
+                let button =
+                    Button::new(text).glyph(crate::widgets::icon::Icon::FolderSearch).min_size(vec2(90.0, 40.0));
+                let expected = button.desired_size(ui);
+                assert!(!button.layout(ui).galley.elided);
+                assert_eq!(ui.add(button).rect.size(), expected);
+                assert!(expected.y >= 40.0);
+            }
+        })
+        .drop_without_applying_deltas();
     }
 }

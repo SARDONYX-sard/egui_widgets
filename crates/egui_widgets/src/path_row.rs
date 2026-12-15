@@ -135,7 +135,7 @@ impl<'a> PathRow<'a> {
         let mut open_error = None;
         ui.horizontal(|ui| {
             let size = [self.label_width, self.button_size[1]];
-            let mut open = ui.add_sized(size, Button::new(self.label));
+            let mut open = ui.add(Button::new(self.label).min_size(size.into()));
             if let Some(hover) = self.open_hover {
                 open = crate::markdown::HoverMarkdown::on_hover_markdown(open, hover);
             }
@@ -163,7 +163,7 @@ impl<'a> PathRow<'a> {
         let mut output = PathRowOutput::default();
         ui.horizontal(|ui| {
             let size = [self.label_width, self.button_size[1]];
-            let mut open = ui.add_sized(size, Button::new(self.label));
+            let mut open = ui.add(Button::new(self.label).min_size(size.into()));
             if let Some(hover) = self.open_hover {
                 open = crate::markdown::HoverMarkdown::on_hover_markdown(open, hover);
             }
@@ -173,8 +173,8 @@ impl<'a> PathRow<'a> {
             // Right to left: the buttons take their width first, the field gets the rest.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(self.right_margin);
-                let select = Button::new(self.select).glyph(Icon::FolderSearch).full_width();
-                if ui.add_sized(self.button_size, select).clicked()
+                let select = Button::new(self.select).glyph(Icon::FolderSearch).min_size(self.button_size.into());
+                if ui.add(select).clicked()
                     && let Some(dir) = (self.actions.pick)(path.as_str())
                 {
                     *path = dir.display().to_string();
