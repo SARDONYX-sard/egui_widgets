@@ -6,6 +6,7 @@ apps can use them.
 | Crate              | What it is                                                                 |
 | ------------------ | -------------------------------------------------------------------------- |
 | `egui_code_editor` | A language-agnostic code editor: highlighting, diagnostics, hover, completion, Vim keymap (`vim` feature) |
+| `egui_glass`       | Glass surfaces, animated controls, window chrome and palettes              |
 | `egui_widgets`     | shadcn-styled controls, mini Markdown, notifications, tabs, activity bar   |
 | `egui_tree`        | Keyboard-driven trees and lists, as VS Code's explorer                     |
 
@@ -21,6 +22,14 @@ cargo run -p egui_tree --example tree
 
 egui 0.38.
 
+## egui_glass
+
+Glass widgets, window chrome, palettes and backdrop support from
+[SARDONYX-sard/moon_vfs](https://github.com/SARDONYX-sard/moon_vfs) (MIT OR Apache-2.0).
+Use `egui_glass::widgets::tabs` with a mutable page enum and a slice of
+`(page, label)` pairs. `widgets::surface` creates a translucent egui frame.
+Both follow the active egui visuals and can be used alongside shadcn controls.
+
 ## License
 
-MIT
+MIT. The egui_glass crate is available under MIT OR Apache-2.0.

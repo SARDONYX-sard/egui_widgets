@@ -11,6 +11,10 @@ members  = ["crates/*"]
 resolver = "3"
 
 [workspace.dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+tempfile = "3.27.0"
+toml = "1.2.3"
+window-vibrancy = "0.8.1"
 eframe     = { version = "0.38.0", default-features = false }
 egui       = "0.38.0"
 imara-diff = "0.2.0"
