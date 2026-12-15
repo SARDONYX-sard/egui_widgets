@@ -43,7 +43,7 @@ impl<'a> Breadcrumbs<'a> {
                 let text = egui::RichText::new(&crumb.label).small();
                 let last = at + 1 == self.crumbs.len();
                 let text = if last { text.strong() } else { text };
-                if ui.add(egui::Button::new(text).frame(false).truncate()).clicked() {
+                if ui.add(egui_widgets::glass::Button::new(text).ghost().small().truncate()).clicked() {
                     clicked = Some(crumb);
                 }
             }

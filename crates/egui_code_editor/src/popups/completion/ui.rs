@@ -42,7 +42,7 @@ impl CompletionPopup {
                     .show(ui, |ui| {
                         for (i, item) in list.items.iter().enumerate() {
                             let label = format!("{} {}", item.icon, item.label);
-                            let response = ui.add(egui::Button::selectable(i == self.selected, label));
+                            let response = ui.add(egui_widgets::glass::Button::selectable(i == self.selected, label));
                             // Keep the keyboard-selected one in view.
                             if i == self.selected && follow {
                                 response.scroll_to_me(None);

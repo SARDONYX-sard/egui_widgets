@@ -6,7 +6,7 @@
 //! The left part is the keymap's (e.g., Vim's mode badge and `:w`, `/foo [2/5]`); keymaps without
 //! modes have none. The right part says where the cursor is and what the text is.
 
-use egui_widgets::shadcn::{Button, ComboBox};
+use egui_widgets::glass::{Button, ComboBox};
 
 use crate::{CodeEditorState, Keymap, keymap::StatusLine, text_pos::LinePos};
 

@@ -16,7 +16,7 @@
 //! });
 //! ```
 
-use crate::shadcn::{Icon, icon::paint_icon};
+use crate::glass::{Icon, icon::paint_icon};
 
 /// One icon of the bar.
 #[derive(Debug, Clone, Copy)]

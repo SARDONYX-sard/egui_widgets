@@ -839,6 +839,7 @@ name = "egui_widgets"
 version = "0.1.0"
 dependencies = [
  "egui",
+ "egui_glass",
 ]
 
 [[package]]

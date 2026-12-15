@@ -162,7 +162,7 @@ fn material<R>(ui: &mut egui::Ui, margin: egui::Margin, add: impl FnOnce(&mut eg
         let mut shapes = Vec::new();
 
         if let Some(source) = source {
-            let texture = texture.unwrap_or(source.texture.clone());
+            let texture = texture.unwrap_or_else(|| source.texture.clone());
             shapes.push(
                 RectShape::filled(rect, radius, Color32::WHITE)
                     .with_texture(texture.id(), source.sample_uv(rect))

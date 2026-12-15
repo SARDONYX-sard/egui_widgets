@@ -21,6 +21,7 @@ imara-diff = "0.2.0"
 regex      = { version = "1.13.1", default-features = false, features = ["std", "perf", "unicode"] }
 
 # workspace members
+egui_glass = { path = "./crates/egui_glass" }
 egui_widgets = { path = "./crates/egui_widgets" }
 
 [workspace.lints.rust]

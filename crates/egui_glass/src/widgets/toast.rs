@@ -73,7 +73,7 @@ impl Toasts {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
@@ -168,7 +168,7 @@ pub fn notice_icon_sized(ui: &mut Ui, level: Level, color: Color32, size: f32) {
     let white = Color32::WHITE.gamma_multiply(f32::from(color.a()) / 255.0);
     if level == Level::Success {
         let stroke = Stroke::new(2.0 * k, white);
-        let at = |x: f32, y: f32| pos2(c.x + x * k, c.y + y * k);
+        let at = |x: f32, y: f32| pos2(x.mul_add(k, c.x), y.mul_add(k, c.y));
         painter.line_segment([at(-4.0, 0.0), at(-1.0, 3.0)], stroke);
         painter.line_segment([at(-1.0, 3.0), at(4.5, -3.5)], stroke);
     } else {

@@ -40,7 +40,7 @@ pub(crate) struct MenuContext<'a> {
 
 /// One item: `label ...... shortcut`.
 fn item(ui: &mut egui::Ui, enabled: bool, label: &str, shortcut: &str) -> bool {
-    let button = egui::Button::new(label).shortcut_text(shortcut);
+    let button = egui_widgets::glass::MenuItem::new(label).trailing(shortcut);
     let clicked = ui.add_enabled(enabled, button).clicked();
     if clicked {
         ui.close();

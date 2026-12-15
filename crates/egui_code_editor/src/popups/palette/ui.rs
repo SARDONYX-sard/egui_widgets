@@ -202,8 +202,9 @@ fn draw<'a>(palette: &mut Palette, ui: &egui::Ui, input: PaletteInput<'a, '_>, r
                         ui.horizontal(|ui| {
                             // VS Code's `⚙`: change the keys of the command.
                             let gear = if command.configurable { CONFIGURE_WIDTH } else { 0.0 };
-                            let button = egui::Button::selectable(i == palette.selected, command.label.as_ref())
-                                .right_text(command.shortcut);
+                            let button = egui_widgets::glass::MenuItem::new(command.label.as_ref())
+                                .selected(i == palette.selected)
+                                .trailing(command.shortcut);
                             let row = ui.add_sized([ui.available_width() - gear, 0.0], button);
                             if follow && i == palette.selected {
                                 // At once, as the editor's keymap moves: it wraps from the end to the top.
@@ -220,7 +221,7 @@ fn draw<'a>(palette: &mut Palette, ui: &egui::Ui, input: PaletteInput<'a, '_>, r
                             };
                             if command.configurable
                                 && ui
-                                    .add(egui::Button::new("⚙").small().frame(false))
+                                    .add(egui_widgets::glass::Button::new("⚙").ghost().small())
                                     .on_hover_text(input.labels.configure_keybinding)
                                     .clicked()
                             {

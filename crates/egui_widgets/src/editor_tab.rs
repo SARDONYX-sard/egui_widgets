@@ -114,7 +114,7 @@ impl EditorTabOutput {
                 (menu.close_all, true, TabAction::CloseAll),
             ];
             for (label, enabled, action) in items {
-                if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                if ui.add_enabled(enabled, crate::glass::MenuItem::new(label)).clicked() {
                     picked = Some(event(action));
                     ui.close();
                 }
@@ -288,7 +288,7 @@ impl EditorTab {
         if self.read_only {
             let center = egui::pos2(close_rect.left() - 2.0 - Self::CLOSE_SIZE / 2.0, rect.center().y);
             let lock_rect = egui::Rect::from_center_size(center, egui::Vec2::splat(Self::CLOSE_SIZE * 0.75));
-            crate::shadcn::icon::paint_icon(painter, lock_rect, crate::shadcn::Icon::Lock, visuals.weak_text_color());
+            crate::glass::icon::paint_icon(painter, lock_rect, crate::glass::Icon::Lock, visuals.weak_text_color());
         }
         if let Some((letter, letter_color)) = self.decoration {
             let center = egui::pos2(close_rect.left() - lock - Self::CLOSE_SIZE / 2.0, rect.center().y);

@@ -39,12 +39,12 @@ pub fn wallpaper_image(p: &Palette) -> ColorImage {
             for (cx, cy, r, col) in blobs {
                 let dx = fx - cx;
                 let dy = (fy - cy) / aspect;
-                let d = (dx * dx + dy * dy).sqrt() / (r * 0.6);
+                let d = dx.hypot(dy) / (r * 0.6);
                 let t = (1.0 - d).clamp(0.0, 1.0);
-                let a = t * t * (3.0 - 2.0 * t);
+                let a = t * t * 2.0_f32.mul_add(-t, 3.0);
                 let col = lin(col);
                 for k in 0..3 {
-                    c[k] += (col[k] - c[k]) * a;
+                    c[k] = f32::mul_add(col[k] - c[k], a, c[k]);
                 }
             }
             #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=255")]
@@ -101,7 +101,7 @@ pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0.0, 1.0);
     let l = |x: u8, y: u8| {
         #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=255")]
-        let v = (f32::from(x) + (f32::from(y) - f32::from(x)) * t).round() as u8;
+        let v = f32::mul_add(f32::from(y) - f32::from(x), t, f32::from(x)).round() as u8;
         v
     };
     let (a, b) = (a.to_array(), b.to_array());

@@ -12,7 +12,7 @@
 mod alert_dialog;
 mod button;
 mod controls;
-pub mod icon;
+pub use egui_glass::widgets::icon;
 mod menu;
 mod select;
 mod table;

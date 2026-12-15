@@ -43,8 +43,8 @@ pub fn segmented_with<S: AsRef<str>>(
     let n = labels.len().max(1) as f32;
     // Tight on room: give up padding before width (the caller may scroll what is left).
     // Whole points: a fraction over the room left shows a scroll bar for nothing.
-    let seg_w = (widest + pad * 2.0).min(((ui.available_width() - 4.0) / n).max(widest + 8.0)).floor();
-    let (rect, mut resp) = ui.allocate_exact_size(vec2(seg_w * n + 4.0, h), Sense::click());
+    let seg_w = f32::mul_add(pad, 2.0, widest).min(((ui.available_width() - 4.0) / n).max(widest + 8.0)).floor();
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(f32::mul_add(seg_w, n, 4.0), h), Sense::click());
     let id = ui.make_persistent_id(id_salt);
     if resp.clicked()
         && let Some(pos) = resp.interact_pointer_pos()
@@ -61,8 +61,10 @@ pub fn segmented_with<S: AsRef<str>>(
         painter.rect_filled(rect, CornerRadius::same(8), p.fill2);
         #[expect(clippy::cast_precision_loss, reason = "few segments")]
         let x = ui.ctx().animate_value_with_time(id, *value as f32, 0.2);
-        let thumb =
-            egui::Rect::from_min_size(pos2(rect.left() + 2.0 + x * seg_w, rect.top() + 2.0), vec2(seg_w, h - 4.0));
+        let thumb = egui::Rect::from_min_size(
+            pos2(x.mul_add(seg_w, rect.left() + 2.0), rect.top() + 2.0),
+            vec2(seg_w, h - 4.0),
+        );
         painter.add(
             egui::Shadow { offset: [0, 1], blur: 3, spread: 0, color: p.shadow.gamma_multiply(0.5) }.as_shape(thumb, 6),
         );
@@ -72,8 +74,8 @@ pub fn segmented_with<S: AsRef<str>>(
         for (i, g) in galleys.into_iter().enumerate() {
             #[expect(clippy::cast_precision_loss, reason = "few segments")]
             let fi = i as f32;
-            let c =
-                egui::Rect::from_min_size(pos2(rect.left() + 2.0 + fi * seg_w, rect.top()), vec2(seg_w, h)).center();
+            let c = egui::Rect::from_min_size(pos2(fi.mul_add(seg_w, rect.left() + 2.0), rect.top()), vec2(seg_w, h))
+                .center();
             let color = if !on(i) && i != *value {
                 p.text3.gamma_multiply(0.6)
             } else if i == *value || hover_i == Some(fi) {
@@ -135,10 +137,7 @@ impl Widget for Switch<'_> {
 /// The field's height in points.
 const SEARCH_H: f32 = 24.0;
 
-/// A search field: a magnifier and a frameless text edit on a soft fill. Laid out by hand
-/// (fixed height, icon and text on the same middle line) rather than by egui's row layout,
-/// which put the text edit's line box (with its own margins) a few points above the icon.
-/// Checked on screenshots: icon, hint and box share the same middle to the pixel.
+/// A search field with its magnifier and text centered on the same line.
 pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) -> Response {
     let p = Palette::get(ui.ctx());
     let (rect, _) = ui.allocate_exact_size(vec2(width.max(60.0), SEARCH_H), Sense::hover());

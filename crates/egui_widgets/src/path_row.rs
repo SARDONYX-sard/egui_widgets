@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::shadcn::{Button, Icon, TextEdit};
+use crate::glass::{Button, Icon, TextEdit};
 
 /// What a [`PathRow`] does with the file system. Given by the app: this crate only knows egui.
 ///
@@ -173,7 +173,7 @@ impl<'a> PathRow<'a> {
             // Right to left: the buttons take their width first, the field gets the rest.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(self.right_margin);
-                let select = Button::new(self.select).icon(Icon::FolderSearch).full_width();
+                let select = Button::new(self.select).glyph(Icon::FolderSearch).full_width();
                 if ui.add_sized(self.button_size, select).clicked()
                     && let Some(dir) = (self.actions.pick)(path.as_str())
                 {

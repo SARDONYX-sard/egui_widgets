@@ -107,7 +107,7 @@ impl Default for Palette {
 
 pub(super) const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=1 alpha")]
-    let a = (a * 255.0 + 0.5) as u8;
+    let a = a.mul_add(255.0, 0.5) as u8;
     // Unmultiplied, like CSS `rgba()`.
     let f = a as u32;
     Color32::from_rgba_premultiplied(
@@ -210,14 +210,16 @@ impl Palette {
     /// The palette of the current frame.
     pub fn get(ctx: &egui::Context) -> Self {
         let theme = ctx.theme();
-        ctx.data(|d| d.get_temp::<(Self, Self)>(egui::Id::NULL))
-            .map_or_else(Self::dark, |(l, d)| if theme == Theme::Dark { d } else { l })
+        ctx.data(|d| d.get_temp::<(Self, Self)>(egui::Id::NULL)).map_or_else(
+            || if ctx.global_style().visuals.dark_mode { Self::dark() } else { Self::light() },
+            |(l, d)| if theme == Theme::Dark { d } else { l },
+        )
     }
 
     /// The accent's text color (white or black).
     pub fn on_accent(&self) -> Color32 {
         let [r, g, b, _] = self.accent.to_array();
-        let luma = 0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b);
+        let luma = 0.114_f32.mul_add(f32::from(b), 0.587_f32.mul_add(f32::from(g), 0.299 * f32::from(r)));
         if luma > 186.0 { Color32::BLACK } else { Color32::WHITE }
     }
 }

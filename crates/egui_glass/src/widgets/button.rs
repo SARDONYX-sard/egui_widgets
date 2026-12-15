@@ -23,6 +23,10 @@ pub struct Button {
     variant: Variant,
     danger: bool,
     small: bool,
+    full_width: bool,
+    truncate: bool,
+    glyph: Option<super::icon::Icon>,
+    selectable: bool,
     selected: bool,
     /// Drawn before the text (alone when the text is empty), with its size in points.
     image: Option<(egui::Image<'static>, egui::Vec2)>,
@@ -31,17 +35,43 @@ pub struct Button {
 }
 
 impl Button {
+    /// Width and height of an icon-only small button.
+    pub const SMALL_ICON_WIDTH: f32 = 22.0;
+
     pub fn new(text: impl Into<WidgetText>) -> Self {
         Self {
             text: text.into(),
             variant: Variant::Default,
             danger: false,
             small: false,
+            full_width: false,
+            truncate: false,
+            glyph: None,
+            selectable: false,
             selected: false,
             image: None,
             min_size: egui::Vec2::ZERO,
             sense: Sense::click(),
         }
+    }
+
+    pub fn selectable(selected: bool, text: impl Into<WidgetText>) -> Self {
+        Self { selectable: true, selected, ..Self::new(text) }
+    }
+
+    pub const fn glyph(mut self, icon: super::icon::Icon) -> Self {
+        self.glyph = Some(icon);
+        self
+    }
+
+    pub const fn truncate(mut self) -> Self {
+        self.truncate = true;
+        self
+    }
+
+    pub const fn full_width(mut self) -> Self {
+        self.full_width = true;
+        self
     }
 
     /// A button showing an image (an icon) of `size` points, with no text.
@@ -96,14 +126,38 @@ impl Button {
 
 impl Widget for Button {
     fn ui(self, ui: &mut Ui) -> Response {
+        if self.selectable
+            && ui.stack().iter().any(|frame| frame.tags().get_downcast::<bool>("glass::combo_item").is_some())
+        {
+            return ui.add(super::MenuItem::new(self.text).selected(self.selected));
+        }
         let p = Palette::get(ui.ctx());
         let (h, pad, style): (f32, f32, TextStyle) =
-            if self.small { (22.0, 8.0, TextStyle::Small) } else { (32.0, 15.0, TextStyle::Button) };
-        let galley = self.text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, style);
-        let image_size = self.image.as_ref().map_or(egui::Vec2::ZERO, |(_, size)| *size);
+            if self.small { (Self::SMALL_ICON_WIDTH, 5.0, TextStyle::Small) } else { (28.0, 10.0, TextStyle::Button) };
+        let (wrap, limit) = if self.truncate || self.full_width {
+            (
+                egui::TextWrapMode::Truncate,
+                (2.0_f32.mul_add(-pad, ui.available_width()) - if self.glyph.is_some() { 22.0 } else { 0.0 }).max(1.0),
+            )
+        } else {
+            (egui::TextWrapMode::Extend, f32::INFINITY)
+        };
+        let galley = self.text.into_galley(ui, Some(wrap), limit, style);
+        let image_size = if self.glyph.is_some() {
+            egui::Vec2::splat(if self.small { 14.0 } else { 16.0 })
+        } else {
+            self.image.as_ref().map_or(egui::Vec2::ZERO, |(_, size)| *size)
+        };
         let gap = if image_size.x > 0.0 && galley.size().x > 0.0 { 6.0 } else { 0.0 };
         let content = vec2(image_size.x + gap + galley.size().x, image_size.y.max(galley.size().y));
-        let size = vec2(content.x + pad * 2.0, h.max(content.y + 6.0)).max(self.min_size);
+        let width = if self.full_width && !ui.is_sizing_pass() {
+            ui.available_width()
+        } else if image_size.x > 0.0 && galley.size().x == 0.0 {
+            h
+        } else {
+            f32::mul_add(pad, 2.0, content.x)
+        };
+        let size = vec2(width, h.max(content.y + 6.0)).max(self.min_size);
         let (rect, resp) = ui.allocate_exact_size(size, self.sense);
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), galley.text()));
         if !ui.is_rect_visible(rect) {
@@ -127,25 +181,25 @@ impl Widget for Button {
         let fg = if self.danger { p.danger } else { p.text };
         let text_color = match self.variant {
             Variant::Primary => {
-                let fill = p.accent.gamma_multiply(0.24 + 0.18 * hover + 0.12 * press);
+                let fill = p.accent.gamma_multiply(0.12_f32.mul_add(press, 0.18_f32.mul_add(hover, 0.24)));
                 painter.rect_filled(rect, cr, dim(fill));
                 fg
             }
             Variant::Ghost => {
                 let t = if self.selected { 1.0 } else { hover };
                 if t > 0.0 {
-                    painter.rect_filled(rect, cr, p.control.gamma_multiply((t + 0.25 * press).min(1.0)));
+                    painter.rect_filled(rect, cr, p.control.gamma_multiply(0.25_f32.mul_add(press, t).min(1.0)));
                 }
                 fg
             }
             Variant::Default => {
                 let fill = if self.selected {
-                    p.accent.gamma_multiply(0.34 + 0.18 * hover + 0.12 * press)
+                    p.accent.gamma_multiply(0.12_f32.mul_add(press, 0.18_f32.mul_add(hover, 0.34)))
                 } else {
                     lerp(
                         p.control,
                         if p.dark { Color32::from_white_alpha(100) } else { Color32::from_black_alpha(65) },
-                        (hover * 0.65 + press * 0.35).min(1.0),
+                        press.mul_add(0.35, hover * 0.65).min(1.0),
                     )
                 };
                 painter.rect_filled(rect, cr, dim(fill));
@@ -153,7 +207,13 @@ impl Widget for Button {
             }
         };
         let left = rect.center().x - content.x / 2.0;
-        if let Some((image, _)) = self.image {
+        if resp.has_focus() {
+            painter.rect_stroke(rect, cr, egui::Stroke::new(1.5, p.accent), egui::StrokeKind::Inside);
+        }
+        if let Some(icon) = self.glyph {
+            let at = egui::Rect::from_min_size(egui::pos2(left, rect.center().y - image_size.y / 2.0), image_size);
+            super::icon::paint_icon(painter, at, icon, dim(text_color));
+        } else if let Some((image, _)) = self.image {
             let at = egui::Rect::from_min_size(egui::pos2(left, rect.center().y - image_size.y / 2.0), image_size);
             let tint = if enabled { Color32::WHITE } else { Color32::from_white_alpha(100) };
             image.tint(tint).paint_at(ui, at);

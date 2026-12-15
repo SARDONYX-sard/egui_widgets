@@ -70,11 +70,11 @@ impl<T> NavHistory<T> {
     /// for those who don't know the keys. `(back, forward)`: their names in the host's language, e.g.
     /// `("Go Back", "Go Forward")`. Returns `Some(true)` to go back, `Some(false)` forward.
     pub fn buttons(&self, ui: &mut egui::Ui, (back, forward): (&str, &str)) -> Option<bool> {
-        use egui_widgets::shadcn::{Button, Icon};
+        use egui_widgets::glass::{Button, Icon};
         let buttons = [(true, Icon::ArrowLeft, back, "Alt+←"), (false, Icon::ArrowRight, forward, "Alt+→")];
         let mut walk = None;
         for (older, icon, label, keys) in buttons {
-            let response = ui.add_enabled(self.can_walk(older), Button::new("").icon(icon).small());
+            let response = ui.add_enabled(self.can_walk(older), Button::new("").glyph(icon).small());
             if response.on_hover_text(format!("{label} ({keys})")).clicked() {
                 walk = Some(older);
             }

@@ -396,7 +396,8 @@ impl ReferenceList {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(CLOSE_MARGIN);
                 // Its background shows on hover only, as VS Code's.
-                let button = egui::Button::new("✖").frame_when_inactive(false).min_size(egui::Vec2::splat(CLOSE_SIZE));
+                let button =
+                    egui_widgets::glass::Button::new("✖").ghost().small().min_size(egui::Vec2::splat(CLOSE_SIZE));
                 let close = ui.add(button).on_hover_cursor(egui::CursorIcon::PointingHand);
                 closed = close.clicked();
             });
@@ -492,7 +493,7 @@ impl ReferenceList {
         let row = &self.rows[rows.start];
         let fold = if *open { "▾" } else { "▸" };
         let text = format!("{fold} {}  {}", row.document, row.detail);
-        let response = ui.add(egui::Button::selectable(on_cursor, text).truncate());
+        let response = ui.add(egui_widgets::glass::Button::selectable(on_cursor, text).truncate());
         count_badge(ui, response.rect, rows.len());
         response
     }
@@ -543,7 +544,7 @@ impl ReferenceList {
 fn reference_line(ui: &mut egui::Ui, row: &Row, on_cursor: bool) -> egui::Response {
     let snippet = row.snippet.as_deref().unwrap_or_default();
     let text = egui::RichText::new(format!("    {:>4}  {snippet}", row.line + 1)).monospace();
-    ui.add(egui::Button::selectable(on_cursor, text).truncate())
+    ui.add(egui_widgets::glass::Button::selectable(on_cursor, text).truncate())
 }
 
 /// The count of a document's references, in a round badge at the right of its line, as VS Code's.

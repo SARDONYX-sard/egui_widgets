@@ -7,7 +7,7 @@ apps can use them.
 | ------------------ | -------------------------------------------------------------------------- |
 | `egui_code_editor` | A language-agnostic code editor: highlighting, diagnostics, hover, completion, Vim keymap (`vim` feature) |
 | `egui_glass`       | Glass surfaces, animated controls, window chrome and palettes              |
-| `egui_widgets`     | shadcn-styled controls, mini Markdown, notifications, tabs, activity bar   |
+| `egui_widgets`     | Glass forms, menus, editor controls, Markdown and notifications   |
 | `egui_tree`        | Keyboard-driven trees and lists, as VS Code's explorer                     |
 
 ```toml
@@ -28,7 +28,9 @@ Glass widgets, window chrome, palettes and backdrop support from
 [SARDONYX-sard/moon_vfs](https://github.com/SARDONYX-sard/moon_vfs) (MIT OR Apache-2.0).
 Use `egui_glass::widgets::tabs` with a mutable page enum and a slice of
 `(page, label)` pairs. `widgets::surface` creates a translucent egui frame.
-Both follow the active egui visuals and can be used alongside shadcn controls.
+Use `egui_widgets::glass` for searchable combo boxes, form fields, sortable
+headers, menus and confirmation dialogs. Call `Palette::install` when the theme
+changes. The older `shadcn` module remains available for existing consumers.
 
 ## License
 

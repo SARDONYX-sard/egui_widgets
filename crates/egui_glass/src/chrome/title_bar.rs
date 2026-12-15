@@ -76,7 +76,7 @@ pub fn caption_buttons(ui: &mut Ui) {
 
 /// macOS traffic lights: close, minimize, maximize.
 pub fn traffic_lights(ui: &mut Ui) {
-    let size = vec2(12.0 * 3.0 + 8.0 * 2.0, 14.0);
+    let size = vec2(8.0_f32.mul_add(2.0, 12.0 * 3.0), 14.0);
     let (rect, group) = ui.allocate_exact_size(size, Sense::hover());
     let hovered = ui.rect_contains_pointer(rect.expand(4.0));
     let colors =
@@ -85,7 +85,7 @@ pub fn traffic_lights(ui: &mut Ui) {
     let focused = ui.ctx().input(|i| i.viewport().focused.unwrap_or(true));
     for (k, color) in colors.into_iter().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "3 buttons")]
-        let c = pos2(rect.left() + 6.0 + k as f32 * 20.0, rect.center().y);
+        let c = pos2((k as f32).mul_add(20.0, rect.left() + 6.0), rect.center().y);
         let r = Rect::from_center_size(c, vec2(14.0, 14.0));
         let resp = ui.interact(r, group.id.with(k), Sense::click());
         let painter = ui.painter();

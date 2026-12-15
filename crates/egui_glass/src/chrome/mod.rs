@@ -14,7 +14,7 @@ use super::{Palette, paint};
 
 /// Keep window controls interactive while a modal blocks the application below them.
 pub fn frame_ui(ui: &mut egui::Ui, rect: Rect) -> egui::Ui {
-    let layer = ui.ctx().memory(|memory| memory.top_modal_layer()).unwrap_or(ui.layer_id());
+    let layer = ui.ctx().memory(|memory| memory.top_modal_layer()).unwrap_or_else(|| ui.layer_id());
     ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect))
 }
 
@@ -131,19 +131,22 @@ pub fn paint_window(ctx: &egui::Context, s: &Surface<'_>) -> Rect {
     let os = s.backdrop.is_os() && s.transparent;
     // Under an OS backdrop, the glass is a lighter tint: the OS already frosts it.
     let fill = if os { p.glass.gamma_multiply(0.55) } else { p.glass };
-    let mut frost = None;
-    if s.backdrop == Backdrop::Wallpaper || !s.transparent {
+    let wallpaper = if s.backdrop == Backdrop::Wallpaper || !s.transparent {
         let tex = paint::wallpaper_texture(ctx, &p);
         paint::cover_image(&painter, rect, cr, &tex, Color32::WHITE);
-        frost = Some((rect, paint::cover_uv(rect, &tex), tex, fill));
-    }
-    if let Some((tex, opacity)) = s.image {
+        Some((rect, paint::cover_uv(rect, &tex), tex, fill))
+    } else {
+        None
+    };
+    let frost = if let Some((tex, opacity)) = s.image {
         paint::cover_image(&painter, rect, cr, tex, Color32::WHITE.gamma_multiply(opacity.clamp(0.0, 1.0)));
         // A picture is sharp: sampled under a dialog it would show through, not frost.
-        frost = crate::frost::picture(ctx).and_then(|(blur, _, alpha)| {
+        crate::frost::picture(ctx).and_then(|(blur, _, alpha)| {
             if alpha >= 0.99 { Some((rect, paint::cover_uv(rect, &blur), blur, fill)) } else { None }
-        });
-    }
+        })
+    } else {
+        wallpaper
+    };
     crate::frost::set_source(ctx, frost);
     painter.rect_filled(rect, cr, fill);
     rect

@@ -33,7 +33,7 @@ use std::{
 };
 
 use egui::{Color32, text::LayoutJob};
-use egui_widgets::shadcn::{Button, Icon};
+use egui_widgets::glass::{Button, Icon};
 
 use crate::{DocumentEdit, Language};
 
@@ -289,16 +289,16 @@ impl SearchView {
     fn field(&mut self, ui: &mut egui::Ui, labels: &SearchLabels<'_>) -> bool {
         let field = ui.horizontal(|ui| {
             let chevron = if self.replacing { Icon::ChevronDown } else { Icon::ChevronRight };
-            let toggle = Button::new("").icon(chevron).small();
+            let toggle = Button::new("").glyph(chevron).small();
             if ui.add(toggle).on_hover_text(labels.toggle_replace_hover).clicked() {
                 self.replacing = !self.replacing;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let regex = egui_widgets::shadcn::Button::selectable(self.regex, ".*").small();
+                let regex = egui_widgets::glass::Button::selectable(self.regex, ".*").small();
                 if ui.add(regex).on_hover_text(labels.regex_hover).clicked() {
                     self.regex = !self.regex;
                 }
-                let field = egui_widgets::shadcn::TextEdit::singleline(&mut self.query)
+                let field = egui_widgets::glass::TextEdit::singleline(&mut self.query)
                     .hint_text(labels.hint)
                     .desired_width(ui.available_width());
                 ui.add(field)
@@ -317,9 +317,9 @@ impl SearchView {
         ui.horizontal(|ui| {
             ui.add_space((indent - ui.spacing().item_spacing.x).max(0.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let all = Button::new("").icon(Icon::ReplaceAll).small();
+                let all = Button::new("").glyph(Icon::ReplaceAll).small();
                 let all = ui.add(all).on_hover_text(labels.replace_all_hover).clicked();
-                let field = egui_widgets::shadcn::TextEdit::singleline(&mut self.replacement)
+                let field = egui_widgets::glass::TextEdit::singleline(&mut self.replacement)
                     .hint_text(labels.replace_hint)
                     .desired_width(ui.available_width());
                 ui.add(field);
@@ -421,7 +421,7 @@ fn hit_row(
     // `⇄` at the right end, over the text, as VS Code's.
     if let Some(hover) = replace_hover.filter(|_| hovered) {
         let at = egui::Rect::from_min_size(egui::pos2(rect.right() - height, rect.top()), egui::vec2(height, height));
-        let button = Button::new("").icon(Icon::Replace).small();
+        let button = Button::new("").glyph(Icon::Replace).small();
         if ui.put(at, button).on_hover_text(hover).clicked() {
             return Some(HitClick::Replace);
         }

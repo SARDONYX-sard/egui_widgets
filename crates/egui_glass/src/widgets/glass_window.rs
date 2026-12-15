@@ -96,7 +96,7 @@ impl GlassWindow {
         self
     }
 
-    fn is_modal(&self) -> bool {
+    const fn is_modal(&self) -> bool {
         self.overlay || self.modal_share.is_some()
     }
 
@@ -314,7 +314,7 @@ impl GlassWindow {
         };
 
         if self.percent.is_none() && self.modal_share.is_none() && self.tall {
-            size.y = viewport.y * TALL_SHARE - margin.y;
+            size.y = viewport.y.mul_add(TALL_SHARE, -margin.y);
         }
 
         size.x = size.x.max(self.min_width).min(available.x);
@@ -343,7 +343,7 @@ fn escape_closes(ctx: &Context, layer: egui::LayerId) -> bool {
         && ctx.top_layer_id() == Some(layer)
 }
 
-fn close_button(ui: &mut Ui, id: Id, rect: Rect, p: &Palette) -> bool {
+fn close_button(ui: &Ui, id: Id, rect: Rect, p: &Palette) -> bool {
     let center = rect.right_center() - vec2(17.0, 0.0);
     let close_rect = Rect::from_center_size(center, vec2(34.0, 28.0));
     let response = ui.interact(close_rect, id.with("glass_close"), Sense::click());

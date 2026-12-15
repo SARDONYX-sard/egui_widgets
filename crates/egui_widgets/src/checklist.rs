@@ -164,7 +164,7 @@ impl Checklist {
             ui.set_height(self.row_height);
 
             let mut on = self.is_checked(index);
-            let box_clicked = ui.add(egui::Checkbox::without_text(&mut on)).changed();
+            let box_clicked = ui.add(crate::glass::Checkbox::without_text(&mut on)).changed();
             let label = egui::Label::new(self.item(index)).truncate().sense(egui::Sense::click());
             if ui.add(label).clicked() {
                 on = !on;

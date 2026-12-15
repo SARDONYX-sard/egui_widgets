@@ -138,7 +138,7 @@ pub fn status_counts(ui: &mut egui::Ui, (errors, warnings): (usize, usize)) -> e
     let warning = format!("  {} {warnings}", Severity::Warning.icon());
     job.append(&error, 0.0, egui::TextFormat::simple(font.clone(), color(Severity::Error)));
     job.append(&warning, 0.0, egui::TextFormat::simple(font, color(Severity::Warning)));
-    ui.add(egui::Button::new(job).frame(false))
+    ui.add(egui_widgets::glass::Button::new(job).ghost().small())
 }
 
 /// The Problems panel. See the module docs.

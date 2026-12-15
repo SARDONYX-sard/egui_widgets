@@ -16,7 +16,7 @@ impl QuickFixMenu {
                 crate::widget_frame(ui.style()).show(ui, |ui| {
                     for (i, fix) in fixes.iter().enumerate() {
                         let label = format!("💡 {}", fix.title);
-                        if ui.add(egui::Button::selectable(i == *selected, label)).clicked() {
+                        if ui.add(egui_widgets::glass::Button::selectable(i == *selected, label)).clicked() {
                             clicked = Some(i);
                         }
                     }

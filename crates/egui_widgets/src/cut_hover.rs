@@ -131,7 +131,7 @@ fn is_cut(rect: egui::Rect, visible: egui::Rect) -> bool {
 pub fn fitted_button(ui: &mut egui::Ui, selected: bool, text: &str) -> egui::Response {
     let width = ui.spacing().button_padding.x.mul_add(-2.0, ui.available_width());
     let fitted = fit_text(ui, text, ui.visuals().text_color(), width);
-    let response = ui.add(egui::Button::selectable(selected, fitted.galley));
+    let response = ui.add(crate::glass::Button::selectable(selected, fitted.galley).small());
     CutHover::new().show_if(ui, response, fitted.elided, |ui| {
         ui.add(egui::Label::new(egui::RichText::new(text.trim()).monospace()).wrap());
     })

@@ -5,9 +5,10 @@
 //! - [`notify`]: colored one-line notification state
 //! - [`EditorTab`]: a tab of an editor, as VS Code draws them; [`preview_tabs`]: the tabs it keeps
 //!
-//! This crate depends only on `egui` (no app logic), so it stays fast to compile.
+//! [`glass`] combines egui_glass controls with editor fields, tables and dialogs.
 
 pub mod checklist;
+pub mod glass;
 pub mod markdown;
 pub mod notify;
 pub mod preview_tabs;

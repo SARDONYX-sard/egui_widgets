@@ -91,6 +91,7 @@ impl Modal {
         }
         let size = ctx.content_rect().size() * self.size;
         egui::Window::new(self.title)
+            .frame(glass_frame(ctx))
             .id(id)
             .open(open)
             .collapsible(false)
@@ -213,7 +214,7 @@ impl NearPointer {
         ctx.data_mut(|data| data.insert_temp(id, frame));
 
         let screen = ctx.content_rect().shrink(self.screen_margin);
-        let window = egui::Window::new(title).id(id).constrain_to(screen);
+        let window = egui::Window::new(title).frame(glass_frame(ctx)).id(id).constrain_to(screen);
         if just_opened(last_drawn, frame) {
             let Some(pointer) = ctx.input(|input| input.pointer.latest_pos()) else { return window };
             ctx.data_mut(|data| data.insert_temp(placing_id, (pointer, self.placing_frames)));
@@ -385,4 +386,12 @@ mod tests {
         let at = place(pos2(500.0, 400.0), huge, SCREEN);
         assert!(SCREEN.contains_rect(Rect::from_min_size(at, huge)));
     }
+}
+
+fn glass_frame(ctx: &egui::Context) -> egui::Frame {
+    let p = egui_glass::Palette::get(ctx);
+    egui::Frame::window(&ctx.global_style())
+        .fill(p.glass_strong)
+        .stroke(egui::Stroke::new(1.0, p.glass_border))
+        .corner_radius(12)
 }

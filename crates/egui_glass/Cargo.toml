@@ -1,4 +1,6 @@
 [package]
+categories = ["gui"]
+keywords = ["egui", "glass", "widgets"]
 name                   = "egui_glass"
 description            = "macOS-like glass look for egui: translucent surfaces, OS backdrops (acrylic, mica, vibrancy), animated widgets, TOML themes"
 version.workspace      = true

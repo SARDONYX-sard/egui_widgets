@@ -1,7 +1,7 @@
 //! Draws the find bar and the "go to line" bar. The state and the search are in [`crate::popups::find`].
 
 use egui::Key;
-use egui_widgets::shadcn::{Button, Icon};
+use egui_widgets::glass::{Button, Icon};
 
 use super::{FindBar, Kind};
 use crate::search::index_of;
@@ -62,7 +62,7 @@ impl FindBar {
             // `˃` / `˅`, as VS Code's: the replace field shown or not.
             if editable {
                 let chevron = if replacing { Icon::ChevronDown } else { Icon::ChevronRight };
-                let toggle = ui.add(Button::new("").icon(chevron).small());
+                let toggle = ui.add(Button::new("").glyph(chevron).small());
                 if toggle.on_hover_text("Toggle Replace (Ctrl+H)").clicked() {
                     self.replacing = !self.replacing;
                 }
@@ -94,10 +94,10 @@ impl FindBar {
         if submitted {
             field.request_focus();
         }
-        let one = ui.add(Button::new("").icon(Icon::Replace).small()).on_hover_text("Replace (Enter)").clicked()
+        let one = ui.add(Button::new("").glyph(Icon::Replace).small()).on_hover_text("Replace (Enter)").clicked()
             || (submitted && !all_keys);
         let all = ui
-            .add(Button::new("").icon(Icon::ReplaceAll).small())
+            .add(Button::new("").glyph(Icon::ReplaceAll).small())
             .on_hover_text("Replace All (Ctrl+Alt+Enter)")
             .clicked()
             || (submitted && all_keys);
@@ -124,7 +124,7 @@ impl FindBar {
         }
 
         // `.*`, as VS Code's: the query is a regex.
-        let regex = egui::Button::selectable(self.regex, egui::RichText::new(".*").monospace()).small();
+        let regex = egui_widgets::glass::Button::selectable(self.regex, egui::RichText::new(".*").monospace()).small();
         if ui.add(regex).on_hover_text("Use regular expression").clicked() {
             self.regex = !self.regex;
             self.select_from_origin(ui.ctx(), id, text);

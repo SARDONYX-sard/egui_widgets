@@ -50,7 +50,7 @@ impl SortBy {
     }
 
     /// `ordering` reversed when descending.
-    pub fn apply(self, ordering: std::cmp::Ordering) -> std::cmp::Ordering {
+    pub const fn apply(self, ordering: std::cmp::Ordering) -> std::cmp::Ordering {
         if self.descending { ordering.reverse() } else { ordering }
     }
 }

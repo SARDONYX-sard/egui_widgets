@@ -4,6 +4,7 @@
 mod button;
 mod controls;
 mod glass_window;
+pub mod icon;
 mod list_header;
 mod menu_item;
 mod misc;

@@ -12,9 +12,8 @@ readme                 = "../../README.md"
 repository.workspace   = true
 rust-version.workspace = true
 
-# NOTE: Depends on `egui` only, so it compiles in seconds and can be checked on its own:
-#       `cargo check -p egui_widgets`
 [dependencies]
+egui_glass.workspace = true
 egui = { workspace = true }
 
 [lints]

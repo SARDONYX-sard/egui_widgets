@@ -15,7 +15,7 @@ use egui_code_editor::{
     CodeEditor, CodeEditorState, DiffView, DocumentEdit, Keymap, SearchAsk, SearchLabels, SearchView, languages::Xml,
     text_pos::LinePos,
 };
-use egui_widgets::{ActivityBar, ActivityItem, EditorTab, TabAction, TabMenu, preview_tabs::PreviewTabs, shadcn::Icon};
+use egui_widgets::{ActivityBar, ActivityItem, EditorTab, TabAction, TabMenu, glass::Icon, preview_tabs::PreviewTabs};
 
 /// A file: its text as opened (to compare with) and as edited.
 struct Doc {

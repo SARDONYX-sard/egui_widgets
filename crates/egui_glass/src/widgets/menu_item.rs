@@ -21,11 +21,31 @@ pub struct MenuItem {
     trailing: Option<String>,
     selected: bool,
     danger: bool,
+    glyph: Option<super::icon::Icon>,
+    close_on_click: bool,
 }
 
 impl MenuItem {
     pub fn new(text: impl Into<WidgetText>) -> Self {
-        Self { text: text.into(), icon: None, trailing: None, selected: false, danger: false }
+        Self {
+            text: text.into(),
+            icon: None,
+            trailing: None,
+            selected: false,
+            danger: false,
+            glyph: None,
+            close_on_click: false,
+        }
+    }
+
+    pub const fn glyph(mut self, icon: super::icon::Icon) -> Self {
+        self.glyph = Some(icon);
+        self
+    }
+
+    pub const fn close_on_click(mut self, close: bool) -> Self {
+        self.close_on_click = close;
+        self
     }
 
     /// An icon before the text (16 points).
@@ -56,17 +76,20 @@ impl Widget for MenuItem {
     fn ui(self, ui: &mut Ui) -> Response {
         let p = Palette::get(ui.ctx());
         let galley = self.text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
-        let lead = if self.icon.is_some() || self.selected { ICON + 8.0 } else { 0.0 };
+        let lead = if self.icon.is_some() || self.glyph.is_some() || self.selected { ICON + 8.0 } else { 0.0 };
         let trailing = self.trailing.map(|t| {
             WidgetText::from(t).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Small)
         });
         let trail_w = trailing.as_ref().map_or(0.0, |g| g.size().x + 24.0);
-        let desired = PAD * 2.0 + lead + galley.size().x + trail_w;
+        let desired = PAD.mul_add(2.0, lead) + galley.size().x + trail_w;
         // The full width of the menu, except while the menu measures its content (otherwise
         // every menu would grow to the whole screen).
         let width = if ui.is_sizing_pass() { desired } else { ui.available_width().max(desired) };
         let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), galley.text()));
+        if self.close_on_click && response.clicked() {
+            ui.close();
+        }
         if !ui.is_rect_visible(rect) {
             return response;
         }
@@ -93,6 +116,9 @@ impl Widget for MenuItem {
                 egui::FontId::proportional(12.0),
                 color,
             );
+        } else if let Some(icon) = self.glyph {
+            let at = Rect::from_center_size(egui::pos2(x + ICON / 2.0, rect.center().y), Vec2::splat(ICON));
+            super::icon::paint_icon(painter, at, icon, color);
         } else if let Some(icon) = self.icon {
             let at = Rect::from_center_size(egui::pos2(x + ICON / 2.0, rect.center().y), Vec2::splat(ICON));
             let tint = if enabled { Color32::WHITE } else { Color32::from_white_alpha(110) };

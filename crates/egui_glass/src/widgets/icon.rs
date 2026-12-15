@@ -156,7 +156,7 @@ impl Icon {
 impl egui::Widget for Icon {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(18.0), egui::Sense::hover());
-        let color = super::theme::ShadcnTheme::get(ui.ctx()).foreground;
+        let color = crate::Palette::get(ui.ctx()).text;
         paint_icon(ui.painter(), rect, self, color);
         response
     }
@@ -236,8 +236,8 @@ struct Pen<'a> {
 const CUBIC_SEGMENTS: usize = 8;
 
 impl Pen<'_> {
-    fn map(&self, p: Pos2) -> Pos2 {
-        pos2(p.x * self.scale + self.offset.x, p.y * self.scale + self.offset.y)
+    const fn map(&self, p: Pos2) -> Pos2 {
+        pos2(p.x.mul_add(self.scale, self.offset.x), p.y.mul_add(self.scale, self.offset.y))
     }
 
     fn line_to(&mut self, p: Pos2) {
@@ -362,8 +362,8 @@ impl Pen<'_> {
 
         // Step 1: compute (x1', y1') in rotated coordinate system
         let d = (start - end) / 2.0;
-        let x1p = cos_phi * d.x + sin_phi * d.y;
-        let y1p = -sin_phi * d.x + cos_phi * d.y;
+        let x1p = f32::mul_add(sin_phi, d.y, cos_phi * d.x);
+        let y1p = f32::mul_add(cos_phi, d.y, -sin_phi * d.x);
 
         // Step 2: correct radii if too small
         let (x1p2, y1p2) = (x1p * x1p, y1p * y1p);
@@ -376,8 +376,8 @@ impl Pen<'_> {
         let (rx2, ry2) = (rx * rx, ry * ry);
 
         // Step 3: compute center point (cx', cy')
-        let num = (rx2 * ry2 - rx2 * y1p2 - ry2 * x1p2).max(0.0);
-        let den = rx2 * y1p2 + ry2 * x1p2;
+        let num = f32::mul_add(ry2, -x1p2, f32::mul_add(rx2, -y1p2, rx2 * ry2)).max(0.0);
+        let den = f32::mul_add(ry2, x1p2, rx2 * y1p2);
         let sq = if den > 0.0 { (num / den).sqrt() } else { 0.0 };
         let sign = if large_arc == sweep { -1.0 } else { 1.0 };
         let cxp = sign * sq * (rx * y1p / ry);
@@ -385,7 +385,8 @@ impl Pen<'_> {
 
         // Step 4: compute center in original coordinates
         let mid = (start.to_vec2() + end.to_vec2()) / 2.0;
-        let center = pos2(cos_phi * cxp - sin_phi * cyp + mid.x, sin_phi * cxp + cos_phi * cyp + mid.y);
+        let center =
+            pos2(f32::mul_add(sin_phi, -cyp, cos_phi * cxp) + mid.x, f32::mul_add(cos_phi, cyp, sin_phi * cxp) + mid.y);
 
         // Step 5: compute start angle and sweep angle
         let theta1 = angle_between(1.0, 0.0, (x1p - cxp) / rx, (y1p - cyp) / ry);
@@ -403,16 +404,19 @@ impl Pen<'_> {
         // Point on the rotated ellipse at angle `a`, offset by `alpha` along its tangent.
         let ellipse = |a: f32, alpha: f32| {
             let (sin, cos) = a.sin_cos();
-            let ex = rx * cos + alpha * -rx * sin;
-            let ey = ry * sin + alpha * ry * cos;
-            pos2(center.x + cos_phi * ex - sin_phi * ey, center.y + sin_phi * ex + cos_phi * ey)
+            let ex = (alpha * -rx).mul_add(sin, rx * cos);
+            let ey = (alpha * ry).mul_add(cos, ry * sin);
+            pos2(
+                f32::mul_add(sin_phi, -ey, f32::mul_add(cos_phi, ex, center.x)),
+                f32::mul_add(cos_phi, ey, f32::mul_add(sin_phi, ex, center.y)),
+            )
         };
 
         for i in 0..n_segs {
-            let a1 = theta1 + seg_angle * i as f32;
+            let a1 = seg_angle.mul_add(i as f32, theta1);
             let a2 = a1 + seg_angle;
             let half = (a2 - a1) / 2.0;
-            let alpha = half.sin() * ((4.0 + 3.0 * (2.0 * half).tan().powi(2)).sqrt() - 1.0) / 3.0;
+            let alpha = half.sin() * (3.0_f32.mul_add((2.0 * half).tan().powi(2), 4.0).sqrt() - 1.0) / 3.0;
 
             self.cur = ellipse(a1, 0.0);
             self.cubic(ellipse(a1, alpha), ellipse(a2, -alpha), ellipse(a2, 0.0));
@@ -422,10 +426,10 @@ impl Pen<'_> {
 }
 
 fn angle_between(ux: f32, uy: f32, vx: f32, vy: f32) -> f32 {
-    let dot = ux * vx + uy * vy;
+    let dot = uy.mul_add(vy, ux * vx);
     let len = ux.hypot(uy) * vx.hypot(vy);
     let angle = (dot / len).clamp(-1.0, 1.0).acos();
-    if ux * vy - uy * vx < 0.0 { -angle } else { angle }
+    if uy.mul_add(-vx, ux * vy) < 0.0 { -angle } else { angle }
 }
 
 // ── Tokenizer ───────────────────────────────────────────────────
