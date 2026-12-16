@@ -161,29 +161,34 @@ fn material<R>(ui: &mut egui::Ui, margin: egui::Margin, add: impl FnOnce(&mut eg
         let ctx = ui.ctx();
         let p = Palette::get(ctx);
         let radius = CornerRadius::same(p.menu_radius.min(18));
-        let source = source_for(ctx);
-        let texture = ctx.data(|d| d.get_temp::<Option<TextureHandle>>(Id::unique("ambient_menu_picture"))).flatten();
-        let [r, g, b, _] = p.glass_strong.to_srgba_unmultiplied();
-        let tint = Color32::from_rgb(r, g, b);
-        let mut shapes = Vec::new();
-
-        if let Some(source) = source {
-            let texture = texture.unwrap_or_else(|| source.texture.clone());
-            shapes.push(
-                RectShape::filled(rect, radius, Color32::WHITE)
-                    .with_texture(texture.id(), source.sample_uv(rect))
-                    .into(),
-            );
-            shapes.push(RectShape::filled(rect, radius, tint.gamma_multiply(p.menu_opacity.clamp(0.0, 1.0))).into());
-        } else {
-            shapes.push(RectShape::filled(rect, radius, tint).into());
-        }
-
+        let mut shapes = popup_background(ctx, rect, radius, &p);
         let edge = if p.dark { Color32::from_white_alpha(42) } else { Color32::from_black_alpha(35) };
         shapes.push(RectShape::stroke(rect, radius, Stroke::new(1.0, edge), egui::StrokeKind::Inside).into());
         painter.set(slot, egui::Shape::Vec(shapes));
     }
     result
+}
+
+/// The menu's blurred wallpaper and tint without its border, for popups with their own frame.
+/// Falls back to a solid tint when the host has no wallpaper to sample.
+pub fn popup_background(ctx: &Context, rect: Rect, radius: CornerRadius, p: &Palette) -> Vec<egui::Shape> {
+    let source = source_for(ctx);
+    let texture = ctx.data(|d| d.get_temp::<Option<TextureHandle>>(Id::unique("ambient_menu_picture"))).flatten();
+    let [r, g, b, _] = p.glass_strong.to_srgba_unmultiplied();
+    let tint = Color32::from_rgb(r, g, b);
+    let mut shapes = Vec::new();
+
+    if let Some(source) = source {
+        let texture = texture.unwrap_or_else(|| source.texture.clone());
+        shapes.push(
+            RectShape::filled(rect, radius, Color32::WHITE).with_texture(texture.id(), source.sample_uv(rect)).into(),
+        );
+        shapes.push(RectShape::filled(rect, radius, tint.gamma_multiply(p.menu_opacity.clamp(0.0, 1.0))).into());
+    } else {
+        shapes.push(RectShape::filled(rect, radius, tint).into());
+    }
+
+    shapes
 }
 
 /// Adapt a popup content closure to the shared glass material.
@@ -196,5 +201,39 @@ pub fn tooltip_contents<R>(add: impl FnOnce(&mut egui::Ui) -> R) -> impl FnOnce(
     move |ui| {
         let margin = ui.spacing().window_margin;
         material(ui, margin, add)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn popup_uses_the_menu_blur_at_the_popup_position() {
+        let ctx = Context::default();
+        let p = Palette::dark();
+        let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(400.0, 200.0));
+        let rect = Rect::from_min_max(pos2(100.0, 50.0), pos2(300.0, 150.0));
+        let radius = CornerRadius::same(4);
+        let fallback = popup_background(&ctx, rect, radius, &p);
+        assert!(matches!(&fallback[..], [egui::Shape::Rect(fill)] if fill.fill.a() == 255));
+
+        let texture =
+            |name| ctx.load_texture(name, egui::ColorImage::filled([1, 1], Color32::WHITE), Default::default());
+        let menu = texture("menu");
+        set_source(
+            &ctx,
+            Some((screen, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), texture("window"), p.glass)),
+        );
+        set_menu_picture(&ctx, Some(menu.clone()));
+        let shapes = popup_background(&ctx, rect, radius, &p);
+        let [egui::Shape::Rect(image), egui::Shape::Rect(tint)] = &shapes[..] else {
+            panic!("expected image and tint")
+        };
+        let brush = image.brush.as_ref().unwrap();
+        assert_eq!(brush.fill_texture_id, menu.id());
+        assert_eq!(brush.uv, Rect::from_min_max(pos2(0.25, 0.25), pos2(0.75, 0.75)));
+        assert_eq!(tint.rect, rect);
+        assert_eq!(tint.corner_radius, radius);
     }
 }

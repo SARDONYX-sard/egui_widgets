@@ -199,7 +199,12 @@ fn show(ctx: &egui::Context, id: egui::Id, open: &mut Open, max_height: f32) -> 
         // (Not drawn for this one frame, in which egui asks for the next.)
         .sizing_pass(open.rect.is_none())
         .show(ctx, |ui| {
-            popup_frame(ui.style(), open.focused).show(ui, |ui| {
+            let frame = popup_frame(ui.style(), open.focused);
+            frame.show(ui, |ui| {
+                // Reserve the background before laying out the text. Its size follows the
+                // scroll viewport, even when the documentation is much taller.
+                let background =
+                    (ui.visuals().dark_mode && !ui.is_sizing_pass()).then(|| ui.painter().add(egui::Shape::Noop));
                 // Has the keyboard while no link does, so that it leaves the editor.
                 let popup = ui.allocate_response(egui::Vec2::ZERO, egui::Sense::focusable_noninteractive());
                 let mut area = egui::ScrollArea::vertical().id_salt("hover_scroll").max_height(max_height);
@@ -224,6 +229,12 @@ fn show(ctx: &egui::Context, id: egui::Id, open: &mut Open, max_height: f32) -> 
                 open.links = scrolled.inner;
                 open.can_scroll = scrolled.content_size.y > scrolled.inner_rect.height();
                 open.scroll_offset = scrolled.state.clamped_offset().y;
+                if let Some(slot) = background {
+                    let rect = frame.fill_rect(ui.min_rect());
+                    let palette = egui_widgets::glass::Palette::get(ctx);
+                    let shapes = egui_widgets::glass::frost::popup_background(ctx, rect, frame.corner_radius, &palette);
+                    ui.painter().set(slot, egui::Shape::Vec(shapes));
+                }
             });
         })
         .response
@@ -233,7 +244,11 @@ fn show(ctx: &egui::Context, id: egui::Id, open: &mut Open, max_height: f32) -> 
 /// The popup's frame. With the keyboard in the popup its border stands out: keys go there, not to the
 /// editor.
 fn popup_frame(style: &egui::Style, focused: bool) -> egui::Frame {
-    let frame = crate::widget_frame(style).inner_margin(TEXT_MARGIN);
+    let mut frame = crate::widget_frame(style).inner_margin(TEXT_MARGIN);
+    // Transparent pixels in a custom wallpaper must not reveal the code underneath.
+    if style.visuals.dark_mode {
+        frame.fill = frame.fill.to_opaque();
+    }
     if focused { frame.stroke(egui::Stroke::new(FOCUSED_BORDER, style.visuals.selection.bg_fill)) } else { frame }
 }
 
@@ -278,6 +293,17 @@ fn char_rect(galley: &Galley, galley_pos: Pos2, index: usize) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_dark_hovers_mask_the_code_under_transparent_wallpaper() {
+        for dark in [true, false] {
+            let mut style = egui::Style::default();
+            style.visuals.dark_mode = dark;
+            style.visuals.window_fill = egui::Color32::from_black_alpha(90);
+            let frame = popup_frame(&style, false);
+            assert_eq!(frame.fill.a(), if dark { 255 } else { 90 });
+        }
+    }
 
     #[test]
     fn the_border_stands_out_with_the_keyboard_in_the_popup() {
