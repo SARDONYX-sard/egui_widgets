@@ -128,14 +128,14 @@ pub fn paint_surface(painter: &Painter, rect: Rect, radius: CornerRadius) {
     painter.rect_filled(rect, radius, tint.gamma_multiply(p.panel_opacity.clamp(0.0, 1.0)));
 }
 
+/// A floating window's material: the smooth wallpaper under a light tint. With nothing to
+/// sample (OS backdrops), the sheet color instead: the tint alone would leave the text
+/// behind the window readable through it.
 pub(crate) fn surface_shape(ctx: &Context, rect: Rect, radius: CornerRadius) -> egui::Shape {
-    let mut shapes = Vec::new();
-    if let Some(source) = optical_source(ctx, rect, radius) {
-        shapes.push(source);
-    }
-    shapes.push(crate::paint::glass_shape(ctx, rect, radius));
-
-    egui::Shape::Vec(shapes)
+    optical_source(ctx, rect, radius).map_or_else(
+        || RectShape::filled(rect, radius, Palette::get(ctx).sheet).into(),
+        |source| egui::Shape::Vec(vec![source, crate::paint::glass_shape(ctx, rect, radius)]),
+    )
 }
 
 /// Cached wallpaper for menus, independent of the panel and window materials.
@@ -206,6 +206,16 @@ pub fn tooltip_contents<R>(add: impl FnOnce(&mut egui::Ui) -> R) -> impl FnOnce(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_hides_what_is_behind_it_without_a_wallpaper() {
+        let ctx = Context::default();
+        let p = Palette::dark();
+        Palette::install(&ctx, p, p, 1.0);
+        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 50.0));
+        let shape = surface_shape(&ctx, rect, CornerRadius::ZERO);
+        assert!(matches!(shape, egui::Shape::Rect(sheet) if sheet.fill == p.sheet));
+    }
 
     #[test]
     fn popup_uses_the_menu_blur_at_the_popup_position() {
