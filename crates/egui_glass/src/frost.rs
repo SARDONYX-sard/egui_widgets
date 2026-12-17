@@ -153,10 +153,9 @@ fn material<R>(ui: &mut egui::Ui, margin: egui::Margin, add: impl FnOnce(&mut eg
     let painter = ui.ctx().layer_painter(ui.layer_id());
     let slot = painter.add(egui::Shape::Noop);
     let result = add(ui);
-    let rect = Rect::from_min_max(
-        ui.min_rect().min - egui::vec2(f32::from(margin.left), f32::from(margin.top)),
-        ui.min_rect().max + egui::vec2(f32::from(margin.right), f32::from(margin.bottom)),
-    );
+    // A combo box runs its contents inside its own scroll area: `min_rect` is then the whole
+    // list, and framing it would show blank glass above and below the part on screen.
+    let rect = ui.min_rect().intersect(ui.clip_rect()) + margin;
     if !ui.is_sizing_pass() && rect.is_positive() && rect.is_finite() {
         let ctx = ui.ctx();
         let p = Palette::get(ctx);
@@ -235,5 +234,74 @@ mod tests {
         assert_eq!(brush.uv, Rect::from_min_max(pos2(0.25, 0.25), pos2(0.75, 0.75)));
         assert_eq!(tint.rect, rect);
         assert_eq!(tint.corner_radius, radius);
+    }
+
+    #[test]
+    fn the_frame_of_a_scrolled_list_stays_around_its_viewport() {
+        use egui::{Event, Modifiers, PointerButton, RawInput, Shape, vec2};
+        let ctx = Context::default();
+        let button = std::cell::Cell::new(Rect::NOTHING);
+        let frame = |time: f64, events| {
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 600.0));
+            let input = RawInput { time: Some(time), screen_rect: Some(screen), events, ..Default::default() };
+            let view = std::cell::Cell::new((Rect::NOTHING, Rect::NOTHING));
+            let out = ctx.run_ui(input, |ui| {
+                ui.add_space(200.0);
+                let shown = egui::ComboBox::from_id_salt("long").show_ui(
+                    ui,
+                    menu_contents(|ui| {
+                        for i in 0..40 {
+                            ui.label(i.to_string());
+                        }
+                        view.set((ui.min_rect(), ui.clip_rect()));
+                    }),
+                );
+                button.set(shown.response.rect);
+            });
+            // The glass edge is the only 1 pt stroke with this colour.
+            fn find(shape: &Shape, edge: Color32, found: &mut Vec<Rect>) {
+                match shape {
+                    Shape::Vec(all) => all.iter().for_each(|s| find(s, edge, found)),
+                    Shape::Rect(r) if r.stroke.color == edge => found.push(r.rect),
+                    _ => {}
+                }
+            }
+            let edge =
+                if Palette::get(&ctx).dark { Color32::from_white_alpha(42) } else { Color32::from_black_alpha(35) };
+            let mut found = Vec::new();
+            out.shapes.iter().for_each(|s| find(&s.shape, edge, &mut found));
+            out.drop_without_applying_deltas();
+            (found, view.get())
+        };
+        frame(0.0, vec![]);
+        let at = button.get().center();
+        let press = |pressed| Event::PointerButton {
+            pos: at,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        frame(0.1, vec![Event::PointerMoved(at), press(true)]);
+        frame(0.2, vec![press(false)]);
+        for i in 0..5 {
+            frame(0.3 + f64::from(i) * 0.1, vec![]);
+        }
+        let (_, (_, clip)) = frame(1.0, vec![]);
+        let scroll = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -150.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: Modifiers::NONE,
+        };
+        frame(1.1, vec![Event::PointerMoved(pos2(30.0, clip.center().y)), scroll]);
+        for i in 0..10 {
+            frame(1.2 + f64::from(i) * 0.1, vec![]);
+        }
+        let (found, (contents, clip)) = frame(3.0, vec![]);
+        assert!(contents.top() < clip.top() - 50.0, "the list scrolled: {contents} in {clip}");
+        assert!(contents.bottom() > clip.bottom() + 50.0);
+        assert_eq!(found.len(), 1);
+        assert!(clip.expand(12.0).contains_rect(found[0]), "{} around {clip}", found[0]);
     }
 }
