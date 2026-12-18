@@ -17,7 +17,6 @@ impl Palette {
     pub fn preset(name: &str) -> Option<Self> {
         let accent = |mut p: Self, c: Color32| {
             p.accent = c;
-            p.link = c;
             p.sel = c.gamma_multiply(0.9);
             p
         };
@@ -66,8 +65,8 @@ impl Palette {
             menu_blur: 18.0,
             menu_opacity: 0.72,
             menu_radius: 10,
+            link: None,
             accent: rgb(0x3e_5457),
-            link: rgb(0x3e_5457),
             danger: rgb(0xff_6369),
             warn: rgb(0xff_8f00),
             ok: rgb(0x30_d158),
@@ -104,8 +103,8 @@ impl Palette {
             menu_blur: 18.0,
             menu_opacity: 0.72,
             menu_radius: 10,
+            link: None,
             accent: rgb(0x61_afef),
-            link: rgb(0x61_afef),
             danger: rgb(0xe0_6c75),
             warn: rgb(0xe5_c07b),
             ok: rgb(0x98_c379),

@@ -26,7 +26,7 @@ impl Palette {
         v.faint_bg_color = self.fill;
         v.selection.bg_fill = self.accent.gamma_multiply(0.38);
         v.selection.stroke = Stroke::new(1.0, self.accent.gamma_multiply(0.65));
-        v.hyperlink_color = self.link;
+        v.hyperlink_color = self.link();
         v.warn_fg_color = self.warn;
         v.error_fg_color = self.danger;
         v.slider_trailing_fill = true;

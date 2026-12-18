@@ -46,6 +46,25 @@ mod hex {
     }
 }
 
+/// `#RRGGBB(AA)` (de)serialization of an optional color: absent is `None`.
+mod hex_opt {
+    use egui::Color32;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(c: &Option<Color32>, s: S) -> Result<S::Ok, S::Error> {
+        match c {
+            Some(c) => super::hex::serialize(c, s),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Color32>, D::Error> {
+        #[derive(Deserialize)]
+        struct Hex(#[serde(with = "super::hex")] Color32);
+        Ok(Option::<Hex>::deserialize(d)?.map(|Hex(c)| c))
+    }
+}
+
 macro_rules! palette {
     ($($name:ident: $doc:literal,)*) => {
         /// The colors of a theme.
@@ -60,6 +79,10 @@ macro_rules! palette {
             pub menu_blur: f32,
             pub menu_opacity: f32,
             pub menu_radius: u8,
+            /// Hyperlinks, when they differ from the accent (e.g. lighter on dark glass, where
+            /// the accent sinks into blue wallpapers). `None`: the accent. See [`Self::link()`].
+            #[serde(with = "hex_opt", skip_serializing_if = "Option::is_none")]
+            pub link: Option<Color32>,
             $(#[doc = $doc] #[serde(with = "hex")] pub $name: Color32,)*
         }
 
@@ -73,8 +96,7 @@ macro_rules! palette {
 }
 
 palette! {
-    accent: "Selection, primary buttons.",
-    link: "Hyperlinks: usually the accent, or a lighter one on dark glass.",
+    accent: "Selection, primary buttons, links (unless `link` is set).",
     danger: "Errors, destructive actions.",
     warn: "Warnings.",
     ok: "Success, switches.",
@@ -130,8 +152,8 @@ impl Palette {
             menu_blur: 18.0,
             menu_opacity: 0.72,
             menu_radius: 10,
+            link: None,
             accent: Color32::from_rgb(0x0a, 0x84, 0xff),
-            link: Color32::from_rgb(0x0a, 0x84, 0xff),
             danger: Color32::from_rgb(0xff, 0x45, 0x3a),
             warn: Color32::from_rgb(0xd9, 0x7f, 0x00),
             ok: Color32::from_rgb(0x30, 0xd1, 0x58),
@@ -168,8 +190,8 @@ impl Palette {
             menu_blur: 18.0,
             menu_opacity: 0.72,
             menu_radius: 10,
+            link: None,
             accent: Color32::from_rgb(0x0a, 0x84, 0xff),
-            link: Color32::from_rgb(0x0a, 0x84, 0xff),
             danger: Color32::from_rgb(0xff, 0x45, 0x3a),
             warn: Color32::from_rgb(0xff, 0x9f, 0x0a),
             ok: Color32::from_rgb(0x30, 0xd1, 0x58),
@@ -198,12 +220,18 @@ impl Palette {
 
     /// Groups of [`Self::colors_mut`] for an editor: (title, field names).
     pub const GROUPS: [(&'static str, &'static [&'static str]); 5] = [
-        ("Accents", &["accent", "link", "danger", "warn", "ok"]),
+        ("Accents", &["accent", "danger", "warn", "ok"]),
         ("Text", &["text", "text2", "text3"]),
         ("Glass", &["glass", "glass_strong", "sheet", "glass_border", "glass_hi", "shadow"]),
         ("Surfaces", &["fill", "fill2", "control", "sel", "line", "line_strong"]),
         ("Wallpaper", &["wall1", "wall2", "wall3", "wall4", "wall_base"]),
     ];
+
+    /// The color of hyperlinks: the `link` override if set, else the accent.
+    #[inline]
+    pub fn link(&self) -> Color32 {
+        self.link.unwrap_or(self.accent)
+    }
 
     /// The color as `#RRGGBB(AA)`.
     pub fn hex(c: Color32) -> String {
@@ -247,5 +275,17 @@ mod tests {
         let q: Palette = toml::from_str(&text).unwrap();
         assert_eq!(Palette::hex(p.accent), Palette::hex(q.accent));
         assert!(q.dark);
+    }
+
+    #[test]
+    fn link_is_an_optional_override_of_the_accent() {
+        // A theme written before `link` existed links in its accent.
+        let old: Palette = toml::from_str("accent = \"#b892ff\"").unwrap();
+        assert_eq!(old.link, None);
+        assert_eq!(old.link(), old.accent);
+
+        let p = Palette { link: Some(Color32::from_rgb(0x41, 0x9c, 0xff)), ..Palette::dark() };
+        let q: Palette = toml::from_str(&toml::to_string(&p).unwrap()).unwrap();
+        assert_eq!(q.link(), Color32::from_rgb(0x41, 0x9c, 0xff));
     }
 }
