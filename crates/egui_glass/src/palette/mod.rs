@@ -73,7 +73,8 @@ macro_rules! palette {
 }
 
 palette! {
-    accent: "Selection, primary buttons, links.",
+    accent: "Selection, primary buttons.",
+    link: "Hyperlinks: usually the accent, or a lighter one on dark glass.",
     danger: "Errors, destructive actions.",
     warn: "Warnings.",
     ok: "Success, switches.",
@@ -130,6 +131,7 @@ impl Palette {
             menu_opacity: 0.72,
             menu_radius: 10,
             accent: Color32::from_rgb(0x0a, 0x84, 0xff),
+            link: Color32::from_rgb(0x0a, 0x84, 0xff),
             danger: Color32::from_rgb(0xff, 0x45, 0x3a),
             warn: Color32::from_rgb(0xd9, 0x7f, 0x00),
             ok: Color32::from_rgb(0x30, 0xd1, 0x58),
@@ -167,6 +169,7 @@ impl Palette {
             menu_opacity: 0.72,
             menu_radius: 10,
             accent: Color32::from_rgb(0x0a, 0x84, 0xff),
+            link: Color32::from_rgb(0x0a, 0x84, 0xff),
             danger: Color32::from_rgb(0xff, 0x45, 0x3a),
             warn: Color32::from_rgb(0xff, 0x9f, 0x0a),
             ok: Color32::from_rgb(0x30, 0xd1, 0x58),
@@ -195,7 +198,7 @@ impl Palette {
 
     /// Groups of [`Self::colors_mut`] for an editor: (title, field names).
     pub const GROUPS: [(&'static str, &'static [&'static str]); 5] = [
-        ("Accents", &["accent", "danger", "warn", "ok"]),
+        ("Accents", &["accent", "link", "danger", "warn", "ok"]),
         ("Text", &["text", "text2", "text3"]),
         ("Glass", &["glass", "glass_strong", "sheet", "glass_border", "glass_hi", "shadow"]),
         ("Surfaces", &["fill", "fill2", "control", "sel", "line", "line_strong"]),
