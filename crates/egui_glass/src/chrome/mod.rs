@@ -56,11 +56,15 @@ impl Backdrop {
     }
 }
 
-/// Applies an OS backdrop to the window (and removes the others).
+/// Applies an OS backdrop to the window (and removes the others). `eframe::Frame` is such a window.
 ///
 /// # Errors
 /// When the platform does not support it.
-pub fn apply_backdrop(window: &eframe::Frame, backdrop: Backdrop, p: &Palette) -> Result<(), String> {
+pub fn apply_backdrop(
+    window: &impl raw_window_handle::HasWindowHandle,
+    backdrop: Backdrop,
+    p: &Palette,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         let _ = window_vibrancy::clear_acrylic(window);

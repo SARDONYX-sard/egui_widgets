@@ -805,8 +805,8 @@ dependencies = [
 name = "egui_glass"
 version = "0.1.0"
 dependencies = [
- "eframe",
  "egui",
+ "raw-window-handle",
  "serde",
  "tempfile",
  "toml",
