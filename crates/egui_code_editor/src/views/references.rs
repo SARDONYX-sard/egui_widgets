@@ -43,6 +43,10 @@ const ACCENT_LINE: f32 = 2.0;
 const CLOSE_SIZE: f32 = 24.0;
 /// The room right of the `✖`: off the edge, and off the host's scroll bar there.
 const CLOSE_MARGIN: f32 = 20.0;
+/// How much taller a line of the list is than its text.
+const LINE_PADDING: f32 = 5.0;
+/// The room left and right of the text of a line of the list.
+const LINE_MARGIN: f32 = 4.0;
 /// Default of [`ReferenceList::height`].
 const HEIGHT: f32 = 300.0;
 
@@ -455,6 +459,7 @@ impl ReferenceList {
         let scroll = egui::ScrollArea::vertical().id_salt("references_peek_list_scroll").auto_shrink(false);
         scroll.show(ui, |ui| {
             ui.with_layout(lines, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 let items: Vec<Item> = self.items().collect();
                 for item in items {
                     let on_cursor = self.cursor == Some(item);
@@ -493,7 +498,7 @@ impl ReferenceList {
         let row = &self.rows[rows.start];
         let fold = if *open { "▾" } else { "▸" };
         let text = format!("{fold} {}  {}", row.document, row.detail);
-        let response = ui.add(egui_widgets::glass::Button::selectable(on_cursor, text).truncate());
+        let response = list_line(ui, text.into(), on_cursor);
         count_badge(ui, response.rect, rows.len());
         response
     }
@@ -544,7 +549,31 @@ impl ReferenceList {
 fn reference_line(ui: &mut egui::Ui, row: &Row, on_cursor: bool) -> egui::Response {
     let snippet = row.snippet.as_deref().unwrap_or_default();
     let text = egui::RichText::new(format!("    {:>4}  {snippet}", row.line + 1)).monospace();
-    ui.add(egui_widgets::glass::Button::selectable(on_cursor, text).truncate())
+    list_line(ui, text, on_cursor)
+}
+
+/// A line of the list, flat and as wide as it, as VS Code's: its background shows on the cursor and on hover only.
+fn list_line(ui: &mut egui::Ui, text: egui::RichText, on_cursor: bool) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), ui.text_style_height(&egui::TextStyle::Body) + LINE_PADDING);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+
+    let visuals = ui.visuals();
+    let (background, color) = match (on_cursor, response.hovered()) {
+        (true, _) => (visuals.selection.bg_fill, visuals.strong_text_color()),
+        (false, true) => (visuals.widgets.hovered.weak_bg_fill, visuals.text_color()),
+        (false, false) => (egui::Color32::TRANSPARENT, visuals.text_color()),
+    };
+    ui.painter().rect_filled(rect, 0.0, background);
+
+    let width = rect.width() - 2.0 * LINE_MARGIN;
+    let wrap = Some(egui::TextWrapMode::Truncate);
+    let galley = egui::WidgetText::from(text).into_galley(ui, wrap, width, egui::TextStyle::Body);
+    let at = egui::pos2(rect.left() + LINE_MARGIN, rect.center().y - galley.size().y / 2.0);
+    ui.painter().galley(at, galley, color);
+    response
 }
 
 /// The count of a document's references, in a round badge at the right of its line, as VS Code's.
