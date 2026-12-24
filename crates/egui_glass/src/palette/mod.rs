@@ -28,7 +28,7 @@ mod hex {
 
     pub(super) fn parse(s: &str) -> Option<Color32> {
         let s = s.trim().trim_start_matches('#');
-        let byte = |i: usize| u8::from_str_radix(s.get(i..i + 2)?, 16).ok();
+        let byte = |i: usize| u8::from_str_radix(s.get(i..)?.get(..2)?, 16).ok();
         match s.len() {
             6 => Some(Color32::from_rgb(byte(0)?, byte(2)?, byte(4)?)),
             8 => Some(Color32::from_rgba_unmultiplied(byte(0)?, byte(2)?, byte(4)?, byte(6)?)),
@@ -132,13 +132,13 @@ pub(super) const fn rgba(r: u8, g: u8, b: u8, a: f32) -> Color32 {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=1 alpha")]
     let a = a.mul_add(255.0, 0.5) as u8;
     // Unmultiplied, like CSS `rgba()`.
-    let f = a as u32;
-    Color32::from_rgba_premultiplied(
-        ((r as u32 * f + 127) / 255) as u8,
-        ((g as u32 * f + 127) / 255) as u8,
-        ((b as u32 * f + 127) / 255) as u8,
-        a,
-    )
+    Color32::from_rgba_premultiplied(premultiplied(r, a), premultiplied(g, a), premultiplied(b, a), a)
+}
+
+/// `channel * a / 255`, rounded. e.g. `255`, `128` -> `128`
+const fn premultiplied(channel: u8, a: u8) -> u8 {
+    // (At most 255 * 255 + 127, which a `u16` holds.)
+    ((channel as u16).saturating_mul(a as u16).saturating_add(127) / 255) as u8
 }
 
 impl Palette {

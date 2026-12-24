@@ -187,7 +187,7 @@ pub fn stacked_bar(ui: &mut Ui, parts: &[(usize, Color32)], width: f32, height: 
         let w = rect.width() * *n as f32 / total as f32;
         let seg = egui::Rect::from_min_max(pos2(x, rect.top()), pos2((x + w).min(rect.right()), rect.bottom()));
         // Only the ends of the bar are round.
-        let (first, last) = (k == 0, k + 1 == shown.len());
+        let (first, last) = (k == 0, k.saturating_add(1) == shown.len());
         let cr = CornerRadius {
             nw: if first { r } else { 0 },
             sw: if first { r } else { 0 },

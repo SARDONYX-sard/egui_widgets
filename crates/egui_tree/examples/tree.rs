@@ -98,7 +98,7 @@ fn keys(ui: &egui::Ui) -> Vec<TreeKey> {
 fn push_rows(nodes: &[Node], path: &mut Vec<usize>, guides: u64, rows: &mut Vec<Row>) {
     let depth = u16::try_from(path.len()).unwrap_or(u16::MAX);
     for (at, node) in nodes.iter().enumerate() {
-        let last_child = at + 1 == nodes.len();
+        let last_child = at.saturating_add(1) == nodes.len();
         path.push(at);
         let open = (!node.children.is_empty()).then_some(node.open);
         let lines = guides::GuideRow { depth, last_child, guides };

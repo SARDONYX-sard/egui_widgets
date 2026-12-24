@@ -4,3 +4,11 @@
 # - https://github.com/rust-lang/rust-clippy?tab=readme-ov-file#configuration
 allow-unwrap-in-tests = true # https://rust-lang.github.io/rust-clippy/master/index.html#unwrap_used
 allow-expect-in-tests = true
+
+# Geometry is of `f32`: it neither overflows nor panics.
+arithmetic-side-effects-allowed = [
+  "egui::Pos2",
+  "egui::Rect",
+  "egui::Vec2",
+  "egui::MarginF32",
+]

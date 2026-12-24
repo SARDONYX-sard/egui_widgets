@@ -54,7 +54,7 @@ pub(crate) fn shapes(svg: &str) -> Vec<Shape> {
 fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
     let mut rest = tag;
     while let Some(i) = rest.find(name) {
-        let after = &rest[i + name.len()..];
+        let after = &rest[i..][name.len()..];
         if rest[..i].ends_with(' ')
             && let Some(value) = after.strip_prefix("=\"")
         {
@@ -109,7 +109,7 @@ impl Pen {
         while i < tokens.len() {
             if let Token::Command(c) = tokens[i] {
                 cmd = c;
-                i += 1;
+                i = i.saturating_add(1);
                 if c.eq_ignore_ascii_case(&b'z') {
                     self.cur = self.start;
                     self.flush(true);
@@ -126,7 +126,7 @@ impl Pen {
             };
             let mut args = [0.0_f32; 7];
             let enough = n > 0
-                && tokens.get(i..i + n).is_some_and(|ts| {
+                && tokens.get(i..i.saturating_add(n)).is_some_and(|ts| {
                     ts.iter().zip(&mut args).all(|(t, arg)| match t {
                         Token::Number(v) => {
                             *arg = *v;
@@ -136,10 +136,10 @@ impl Pen {
                     })
                 });
             if !enough {
-                i += 1;
+                i = i.saturating_add(1);
                 continue;
             }
-            i += n;
+            i = i.saturating_add(n);
 
             self.command(cmd, &args);
             // After M, implicit repeats become L
@@ -292,7 +292,7 @@ fn tokenize(d: &str) -> Vec<Token> {
 
         if ch.is_ascii_alphabetic() {
             tokens.push(Token::Command(ch));
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         }
 
@@ -300,20 +300,20 @@ fn tokenize(d: &str) -> Vec<Token> {
             let start = i;
             let skip_digits = |mut i: usize| {
                 while i < bytes.len() && bytes[i].is_ascii_digit() {
-                    i += 1;
+                    i = i.saturating_add(1);
                 }
                 i
             };
 
             // Leading sign
             if matches!(ch, b'-' | b'+') {
-                i += 1;
+                i = i.saturating_add(1);
             }
             // Integer part
             i = skip_digits(i);
             // Decimal part
             if bytes.get(i) == Some(&b'.') {
-                i = skip_digits(i + 1);
+                i = skip_digits(i.saturating_add(1));
             }
 
             if let Ok(v) = d[start..i].parse::<f32>() {
@@ -322,7 +322,7 @@ fn tokenize(d: &str) -> Vec<Token> {
             continue;
         }
 
-        i += 1; // whitespace, ',' etc.
+        i = i.saturating_add(1); // whitespace, ',' etc.
     }
 
     tokens

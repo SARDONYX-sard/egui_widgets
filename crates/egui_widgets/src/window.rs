@@ -193,7 +193,7 @@ impl NearPointer {
         };
         ctx.data_mut(|data| {
             if frames_left > 1 {
-                data.insert_temp(placing_id, (pointer, frames_left - 1));
+                data.insert_temp(placing_id, (pointer, frames_left.saturating_sub(1)));
             } else {
                 data.remove_temp::<(Pos2, u8)>(placing_id);
             }
@@ -221,7 +221,7 @@ impl NearPointer {
 
 /// See [`window_near_pointer`]. `last_drawn`: the frame it was last drawn in, if any.
 fn just_opened(last_drawn: Option<u64>, frame: u64) -> bool {
-    last_drawn.is_none_or(|last| last + 1 < frame)
+    last_drawn.is_none_or(|last| last.saturating_add(1) < frame)
 }
 
 /// A small window of one filter and its list near the pointer, as VS Code's quick pick.

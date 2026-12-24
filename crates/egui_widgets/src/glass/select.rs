@@ -303,7 +303,7 @@ impl ComboBox {
         ui: &mut egui::Ui,
         menu_contents: impl FnOnce(&mut egui::Ui) -> R,
     ) -> egui::InnerResponse<Option<R>> {
-        let height = self.height.unwrap_or(ui.spacing().combo_height);
+        let height = self.height.unwrap_or_else(|| ui.spacing().combo_height);
         self.show_popup(ui, |ui| scroll_items(ui, height, false, menu_contents))
     }
 
@@ -330,7 +330,7 @@ impl ComboBox {
         let galley = text.into_galley(
             ui,
             Some(egui::TextWrapMode::Truncate),
-            (width - 2.0 * padding.x - icon_width - icon_spacing).max(0.0),
+            (2.0_f32.mul_add(-padding.x, width) - icon_width - icon_spacing).max(0.0),
             egui::TextStyle::Button,
         );
         if ui.is_rect_visible(rect) {
@@ -342,7 +342,7 @@ impl ComboBox {
                 visuals.bg_stroke,
                 egui::StrokeKind::Inside,
             );
-            let center = egui::pos2(rect.right() - padding.x - icon_width * 0.5, rect.center().y);
+            let center = egui::pos2(icon_width.mul_add(-0.5, rect.right() - padding.x), rect.center().y);
             let half = icon_width * 0.35;
             painter.add(egui::Shape::convex_polygon(
                 vec![
@@ -354,7 +354,7 @@ impl ComboBox {
                 egui::Stroke::NONE,
             ));
             painter.galley(
-                egui::pos2(rect.left() + padding.x, rect.center().y - galley.size().y * 0.5),
+                egui::pos2(rect.left() + padding.x, f32::mul_add(galley.size().y, -0.5, rect.center().y)),
                 galley,
                 visuals.text_color(),
             );
@@ -395,7 +395,7 @@ impl ComboBox {
 
         let mut search_text = ui.memory_mut(|mem| mem.data.get_temp::<String>(search_id).unwrap_or_default());
 
-        let height = self.height.unwrap_or(ui.spacing().combo_height);
+        let height = self.height.unwrap_or_else(|| ui.spacing().combo_height);
         let mut trigger = self
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show_popup(ui, |ui| {

@@ -568,7 +568,7 @@ fn list_line(ui: &mut egui::Ui, text: egui::RichText, on_cursor: bool) -> egui::
     };
     ui.painter().rect_filled(rect, 0.0, background);
 
-    let width = rect.width() - 2.0 * LINE_MARGIN;
+    let width = 2.0_f32.mul_add(-LINE_MARGIN, rect.width());
     let wrap = Some(egui::TextWrapMode::Truncate);
     let galley = egui::WidgetText::from(text).into_galley(ui, wrap, width, egui::TextStyle::Body);
     let at = egui::pos2(rect.left() + LINE_MARGIN, rect.center().y - galley.size().y / 2.0);

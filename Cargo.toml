@@ -72,6 +72,7 @@ redundant_pub_crate          = "allow"
 result_large_err             = "allow"
 
 # custom deny list
+arithmetic_side_effects            = "deny" # may overflow or panic; the types it lets pass: `.clippy.toml`
 char_lit_as_u8                     = "deny"
 checked_conversions                = "deny"
 clone_on_ref_ptr                   = "deny"

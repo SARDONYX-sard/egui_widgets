@@ -160,7 +160,7 @@ impl<G, P> Dock<G, P> {
     /// Opens `group` in a window of its own, at `at` on the screen. Returns its number.
     pub fn open_window(&mut self, group: G, at: Rect) -> u64 {
         let id = self.next_window;
-        self.next_window += 1;
+        self.next_window = self.next_window.saturating_add(1);
         self.windows.push(Window { id, node: Node::Group(group), opened_at: at });
         id
     }

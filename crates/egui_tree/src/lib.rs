@@ -52,7 +52,7 @@ impl TreeKey {
     pub const fn step(self, current: usize, len: usize) -> Option<usize> {
         let last = len.saturating_sub(1);
         match self {
-            Self::Next => Some(if current < last { current + 1 } else { last }),
+            Self::Next => Some(if current < last { current.saturating_add(1) } else { last }),
             Self::Previous => Some(current.saturating_sub(1)),
             Self::First => Some(0),
             Self::Last => Some(last),

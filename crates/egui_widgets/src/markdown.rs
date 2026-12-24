@@ -170,7 +170,7 @@ fn render(ui: &mut egui::Ui, markdown: Markdown<'_>) -> Vec<egui::Response> {
         }
 
         #[expect(clippy::cast_precision_loss, reason = "a few spaces")]
-        let indent = (line.len() - trimmed.len()) as f32 * INDENT_PER_SPACE;
+        let indent = line.len().saturating_sub(trimmed.len()) as f32 * INDENT_PER_SPACE;
         if let Some(heading) = trimmed.strip_prefix("# ") {
             ui.label(egui::RichText::new(heading).strong().size(heading_size));
         } else if let Some(item) = trimmed.strip_prefix("- ") {
@@ -230,12 +230,12 @@ fn inline(ui: &mut egui::Ui, text: &str, links: &mut Vec<egui::Response>) {
             && let Some(end) = after.find('`')
         {
             ui.label(egui::RichText::new(&after[..end]).code());
-            rest = &after[end + 1..];
+            rest = &after[end..][1..];
         } else if let Some(after) = rest.strip_prefix("**")
             && let Some(end) = after.find("**")
         {
             ui.label(egui::RichText::new(&after[..end]).strong());
-            rest = &after[end + 2..];
+            rest = &after[end..][2..];
         } else if let Some((role, value, after)) = parse_colored(rest) {
             let color = if role == "class" { class_color(ui.visuals()) } else { name_color(ui.visuals()) };
             ui.colored_label(color, value);

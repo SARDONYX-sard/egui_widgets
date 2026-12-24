@@ -124,7 +124,7 @@ impl<P> TabGroups<P> {
     fn open_at(&mut self, place: &Place, side: (Axis, Half)) -> Option<GroupId> {
         let new = self.next;
         self.dock.put_beside(place, side, new).ok()?;
-        self.next += 1;
+        self.next = self.next.saturating_add(1);
         self.refresh();
         Some(new)
     }
@@ -138,7 +138,7 @@ impl<P> TabGroups<P> {
             Target::Beside(place, axis, half) => self.open_at(&place, (axis, half))?,
             Target::NewWindow(at) => {
                 let new = self.next;
-                self.next += 1;
+                self.next = self.next.saturating_add(1);
                 self.dock.open_window(new, at);
                 self.refresh();
                 new

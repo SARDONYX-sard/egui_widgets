@@ -104,9 +104,9 @@ impl Checklist {
         if self.checked[index] != on {
             self.checked[index] = on;
             if on {
-                self.checked_count += 1;
+                self.checked_count = self.checked_count.saturating_add(1);
             } else {
-                self.checked_count -= 1;
+                self.checked_count = self.checked_count.saturating_sub(1);
             }
         }
     }

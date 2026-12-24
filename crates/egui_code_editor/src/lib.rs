@@ -28,6 +28,8 @@
 //! 3. a picked completion / `Shift+Alt+F` formatting is applied to the text
 //! 4. overlays are drawn (cursor line, block cursor, hover, signature help, inlay hints)
 
+#![allow(clippy::arithmetic_side_effects, reason = "to be gone through with its new text base")]
+
 mod command;
 mod editor;
 mod inline_diff;

@@ -265,7 +265,7 @@ impl<N: Copy + Eq> TreeView<N> {
 
         // The pinned rows cover as many rows as they are: go by the first row still seen.
         let covered = self.ancestors(top).len().min(max);
-        let chain = self.ancestors((top + covered).min(self.rows.len().saturating_sub(1)));
+        let chain = self.ancestors(top.saturating_add(covered).min(self.rows.len().saturating_sub(1)));
         chain[chain.len().saturating_sub(max)..].to_vec()
     }
 
@@ -280,7 +280,7 @@ impl<N: Copy + Eq> TreeView<N> {
             if levels.len() <= level {
                 levels.resize(level + 1, None);
             }
-            levels[level] = Some(parent + 1..=child);
+            levels[level] = Some(parent.saturating_add(1)..=child);
             child = parent;
         }
         levels
@@ -348,16 +348,16 @@ impl<N: Copy + Eq> TreeView<N> {
 
         let children: Vec<N> = source.children(node).collect();
         for (at, &child) in children.iter().enumerate() {
-            let last_child = at + 1 == children.len();
+            let last_child = at.saturating_add(1) == children.len();
             // This node's children hang from a line at this depth: more of them keep it going.
             let guides = if last_child { guides } else { guides | crate::guides::bit(depth) };
 
             if source.parent(child) == Some(node) {
-                self.push_rows(source, child, (depth + 1, this_row, last_child, guides), rows);
+                self.push_rows(source, child, (depth.saturating_add(1), this_row, last_child, guides), rows);
             } else {
                 let row = TreeRow {
                     node: child,
-                    depth: depth + 1,
+                    depth: depth.saturating_add(1),
                     expandable: false,
                     open: false,
                     dimmed: true,

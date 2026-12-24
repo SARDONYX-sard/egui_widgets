@@ -111,12 +111,12 @@ impl<T> PreviewTabs<T> {
             return preview;
         }
 
-        let at = after.map_or(self.tabs.len(), |at| (at + 1).min(self.tabs.len()));
+        let at = after.map_or(self.tabs.len(), |at| at.saturating_add(1).min(self.tabs.len()));
         self.tabs.insert(at, tab);
         if let Some(active) = &mut self.active
             && *active >= at
         {
-            *active += 1;
+            *active = active.saturating_add(1);
         }
 
         at
@@ -140,7 +140,7 @@ impl<T> PreviewTabs<T> {
         let group = self.tabs.remove(at).group;
         self.active = match self.active {
             Some(active) if active == at => None,
-            Some(active) if active > at => Some(active - 1),
+            Some(active) if active > at => Some(active.saturating_sub(1)),
             active => active,
         };
 
@@ -174,7 +174,7 @@ impl<T> PreviewTabs<T> {
         }
         self.active = match self.active {
             Some(active) if active == at => None,
-            Some(active) if active > at => Some(active - 1),
+            Some(active) if active > at => Some(active.saturating_sub(1)),
             active => active,
         };
         Some(self.tabs.remove(at))

@@ -294,7 +294,7 @@ mod tests {
         frame(0.1, vec![Event::PointerMoved(at), press(true)]);
         frame(0.2, vec![press(false)]);
         for i in 0..5 {
-            frame(0.3 + f64::from(i) * 0.1, vec![]);
+            frame(f64::from(i).mul_add(0.1, 0.3), vec![]);
         }
         let (_, (_, clip)) = frame(1.0, vec![]);
         let scroll = Event::MouseWheel {
@@ -306,7 +306,7 @@ mod tests {
         };
         frame(1.1, vec![Event::PointerMoved(pos2(30.0, clip.center().y)), scroll]);
         for i in 0..10 {
-            frame(1.2 + f64::from(i) * 0.1, vec![]);
+            frame(f64::from(i).mul_add(0.1, 1.2), vec![]);
         }
         let (found, (contents, clip)) = frame(3.0, vec![]);
         assert!(contents.top() < clip.top() - 50.0, "the list scrolled: {contents} in {clip}");
