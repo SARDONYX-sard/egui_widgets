@@ -14,6 +14,11 @@ const LIST_SHARE: f32 = 0.5;
 /// The list's height at least and at most, in points.
 const LIST_HEIGHT: std::ops::RangeInclusive<f32> = 120.0..=480.0;
 
+/// The palette's width in points, as VS Code's: room for a long command and its keys.
+const WIDTH: f32 = 600.0;
+/// What a view narrower than that keeps free beside the palette, for its frame.
+const SIDE_ROOM: f32 = 32.0;
+
 /// What the palette needs from the editor this frame.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PaletteInput<'a, 'b> {
@@ -177,7 +182,7 @@ fn draw<'a>(palette: &mut Palette, ui: &egui::Ui, input: PaletteInput<'a, '_>, r
         .constrain(true)
         .show(ui.ctx(), |ui| {
             crate::widget_frame(ui.style()).show(ui, |ui| {
-                ui.set_width(420.0);
+                ui.set_width(WIDTH.min(view.width() - SIDE_ROOM).max(0.0));
                 let field = egui::TextEdit::singleline(&mut palette.query)
                     .id(field_id(input.id))
                     .hint_text(input.labels.palette_hint)
@@ -239,7 +244,8 @@ fn row<'a>(
         ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
     };
 
-    let item = MenuItem::new(command.label.as_ref()).highlighted(is_selected).trailing(command.shortcut);
+    let item =
+        MenuItem::new(command.label.as_ref()).highlighted(is_selected).truncated(true).trailing(command.shortcut);
     let mut clicked = child(ui, label, egui::Align::Min).add(item).clicked().then_some(command.picked);
     if configure.is_some() {
         let button = egui_widgets::glass::Button::new("⚙").ghost().small();
@@ -270,12 +276,45 @@ mod tests {
     use crate::{EditorFeatures, Keymap};
 
     /// Where `text` is drawn, each time.
-    fn places(shape: &egui::Shape, text: &str, found: &mut Vec<egui::Pos2>) {
+    fn places(shape: &egui::Shape, text: &str, found: &mut Vec<egui::Rect>) {
         match shape {
-            egui::Shape::Text(drawn) if drawn.galley.text() == text => found.push(drawn.visual_bounding_rect().min),
+            egui::Shape::Text(drawn) if drawn.galley.text() == text => found.push(drawn.visual_bounding_rect()),
             egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| places(shape, text, found)),
             _ => {}
         }
+    }
+
+    /// Where `text` is in the palette of `actions`, in a view `width` wide, with the row `selected`.
+    fn draw(actions: &[EditorAction<'_>], width: f32, selected: usize, text: &str) -> Vec<egui::Rect> {
+        let context = PaletteContext { keymap: Keymap::Normal, features: EditorFeatures::default(), inserting: true };
+        let document = crate::document::Document::of("");
+        let ctx = egui::Context::default();
+
+        let mut palette = Palette::default();
+        palette.reopen();
+        let mut found = Vec::new();
+        // (A few frames: the first ones measure.)
+        for _ in 0..3 {
+            palette.selected = selected;
+            let screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 600.0)));
+            let mut output = ctx.run_ui(egui::RawInput { screen_rect, ..Default::default() }, |ui| {
+                let input = PaletteInput {
+                    id: egui::Id::unique("editor"),
+                    has_focus: false,
+                    context,
+                    labels: &EditorLabels::ENGLISH,
+                    actions,
+                    requests: None,
+                    request_keys: None,
+                    buf: document.buffer(""),
+                };
+                show(&mut palette, ui, input);
+            });
+            output.textures_delta.clear();
+            found.clear();
+            output.shapes.iter().for_each(|shape| places(&shape.shape, text, &mut found));
+        }
+        found
     }
 
     /// The gears stay in a column, and the selected row's label where it was.
@@ -286,40 +325,26 @@ mod tests {
             EditorAction::new("b", "Bbb").with_keys("ctrl+shift+b"),
             EditorAction::new("c", "Ccc").with_keys(""),
         ];
-        let context = PaletteContext { keymap: Keymap::Normal, features: EditorFeatures::default(), inserting: true };
-        let document = crate::document::Document::of("");
-        let ctx = egui::Context::default();
 
-        let mut palette = Palette::default();
-        palette.reopen();
-        let mut draw = |selected: usize, text: &str| {
-            let mut found = Vec::new();
-            for _ in 0..3 {
-                palette.selected = selected;
-                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                    let input = PaletteInput {
-                        id: egui::Id::unique("editor"),
-                        has_focus: false,
-                        context,
-                        labels: &EditorLabels::ENGLISH,
-                        actions: &actions,
-                        requests: None,
-                        request_keys: None,
-                        buf: document.buffer(""),
-                    };
-                    show(&mut palette, ui, input);
-                });
-                output.textures_delta.clear();
-                found.clear();
-                output.shapes.iter().for_each(|shape| places(&shape.shape, text, &mut found));
-            }
-            found
-        };
-
-        let gears = draw(0, "⚙");
+        let gears = draw(&actions, 1000.0, 0, "⚙");
         assert!(gears.len() >= 3, "{gears:?}");
-        assert!(gears.iter().all(|gear| (gear.x - gears[0].x).abs() < 0.1), "{gears:?}");
-        assert_eq!(draw(0, "Aaa"), draw(1, "Aaa"));
-        assert!(draw(0, "✔").is_empty());
+        assert!(gears.iter().all(|gear| (gear.left() - gears[0].left()).abs() < 0.1), "{gears:?}");
+        assert_eq!(draw(&actions, 1000.0, 0, "Aaa"), draw(&actions, 1000.0, 1, "Aaa"));
+        assert!(draw(&actions, 1000.0, 0, "✔").is_empty());
+    }
+
+    /// However long the label and narrow the view, the keys are whole, between the label and the gear.
+    #[test]
+    fn a_long_label_leaves_the_keys_their_room() {
+        let long = "Previous tab (Alt+H, Ctrl+PageUp. Vim: gT, :tabp) ".repeat(4);
+        let actions = [EditorAction::new("a", &long).with_keys("ctrl+shift+q")];
+
+        for width in [1000.0, 300.0] {
+            let place = |text| draw(&actions, width, 0, text)[0];
+            let (label, keys, gear) = (place(&long), place("ctrl+shift+q"), place("⚙"));
+            assert!(label.right() < keys.left(), "{width}: {label} {keys}");
+            assert!(keys.right() < gear.left(), "{width}: {keys} {gear}");
+            assert!(gear.right() < width, "{width}: {gear}");
+        }
     }
 }

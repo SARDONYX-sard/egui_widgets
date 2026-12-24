@@ -19,6 +19,7 @@ pub struct MenuItem {
     trailing: Option<String>,
     selected: bool,
     highlighted: bool,
+    truncated: bool,
     danger: bool,
     glyph: Option<super::icon::Icon>,
     close_on_click: bool,
@@ -35,6 +36,7 @@ impl MenuItem {
             trailing: None,
             selected: false,
             highlighted: false,
+            truncated: false,
             danger: false,
             glyph: None,
             close_on_click: false,
@@ -75,6 +77,13 @@ impl MenuItem {
         self
     }
 
+    /// In a list of a fixed width: a text with too little room ends with `…` (and is shown whole on hover),
+    /// so that the trailing text is always whole. Otherwise the entry gets as wide as its texts.
+    pub const fn truncated(mut self, truncated: bool) -> Self {
+        self.truncated = truncated;
+        self
+    }
+
     /// Red text: destructive entries.
     pub const fn danger(mut self) -> Self {
         self.danger = true;
@@ -85,20 +94,31 @@ impl MenuItem {
 impl Widget for MenuItem {
     fn ui(self, ui: &mut Ui) -> Response {
         let p = Palette::get(ui.ctx());
-        let galley = self.text.into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button);
         let lead = if self.icon.is_some() || self.glyph.is_some() || self.selected { ICON + 8.0 } else { 0.0 };
         let trailing = self.trailing.map(|t| {
             WidgetText::from(t).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Small)
         });
         let trail_w = trailing.as_ref().map_or(0.0, |g| g.size().x + 24.0);
-        let desired = PAD.mul_add(2.0, lead) + galley.size().x + trail_w;
+        let around = PAD.mul_add(2.0, lead) + trail_w;
+
+        let (wrap, room) = if self.truncated {
+            (egui::TextWrapMode::Truncate, (ui.available_width() - around).max(0.0))
+        } else {
+            (egui::TextWrapMode::Extend, f32::INFINITY)
+        };
+        let galley = self.text.into_galley(ui, Some(wrap), room, TextStyle::Button);
+        let desired = around + galley.size().x;
+
         // The full width of the menu, except while the menu measures its content (otherwise
         // every menu would grow to the whole screen).
         let width = if ui.is_sizing_pass() { desired } else { ui.available_width().max(desired) };
-        let (rect, response) = ui.allocate_exact_size(vec2(width, Self::HEIGHT), Sense::click());
+        let (rect, mut response) = ui.allocate_exact_size(vec2(width, Self::HEIGHT), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), galley.text()));
         if self.close_on_click && response.clicked() {
             ui.close();
+        }
+        if galley.elided {
+            response = response.on_hover_text(galley.text());
         }
         if !ui.is_rect_visible(rect) {
             return response;
