@@ -1,7 +1,7 @@
 //! Frosted glass for floating surfaces (dialogs) without a backdrop blur, which egui lacks.
 //!
 //! A CSS glass sheet blurs what is behind it. Here the window's own background (the painted
-//! wallpaper: soft folds of light, so already as smooth as a heavy blur) is painted again
+//! wallpaper: lights far out of focus, already as smooth as a heavy blur) is painted again
 //! under the sheet at the same screen place, and the sheet's tint goes over it lighter than
 //! an opaque sheet would. The busy content between (lists, text) is left out, as a heavy blur
 //! would leave it: the sheet stays readable and takes the wallpaper's colour.

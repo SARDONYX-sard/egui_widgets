@@ -12,21 +12,24 @@ use super::Palette;
 const WALL_W: usize = 192;
 const WALL_H: usize = 120;
 
-/// Folds of colored light over the whole window, like a macOS wallpaper behind glass.
+/// A few lights far out of focus on a plain ground.
+///
+/// Most of it is the ground (`wall_base`), so text reads as on a plain window. The built-in palettes
+/// have no color in their lights; a theme may.
 ///
 /// ```text
-/// wall1 ─────────── wall2    each corner's color flows into the others, along bent lines
-///   │   ~~~~~~~~~~~   │      a fold: lit along its upper edge, falling into `wall_base` below it
-///   │ ~~~~~~~~~~~~~~~ │
-/// wall4 ─────────── wall3
+///      ( wall1 )
+///                          ( wall2     each light is wide and without an edge; they lie at the
+/// ( wall4 )                             sides, and the middle is the ground's
+///                   ( wall3 )
 /// ```
-/// Nothing in it is sharp: what is drawn on it stays readable, and frosted sheets sample it as it is.
+/// Frosted sheets sample it as it is, in place of a blurred one.
 pub fn wallpaper_image(p: &Palette) -> ColorImage {
     let rgb = |c: Color32| {
         let [r, g, b, _] = c.to_srgba_unmultiplied();
         [f32::from(r), f32::from(g), f32::from(b)]
     };
-    let corners = [p.wall1, p.wall2, p.wall3, p.wall4].map(rgb);
+    let colors = [p.wall1, p.wall2, p.wall3, p.wall4].map(rgb);
     let base = rgb(p.wall_base);
 
     #[expect(clippy::cast_precision_loss, reason = "small sizes")]
@@ -34,70 +37,43 @@ pub fn wallpaper_image(p: &Palette) -> ColorImage {
     #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "0..=255")]
     let channel = |v: f32| v.round() as u8;
     let pixels = (0..WALL_H).flat_map(|y| (0..WALL_W).map(move |x| (at(x, WALL_W), at(y, WALL_H)))).map(|(x, y)| {
-        let mut c = corner_mix(corners, x, y);
-        for fold in &FOLDS {
-            let (light, shade) = fold.at(x, y);
-            c = mix(c, base, shade);
-            c = brighten(c, light);
-        }
+        let c = LIGHTS.iter().zip(colors).fold(base, |c, (light, color)| mix(c, color, light.at(x, y)));
         Color32::from_rgb(channel(c[0]), channel(c[1]), channel(c[2]))
     });
     ColorImage::new([WALL_W, WALL_H], pixels.collect())
 }
 
-/// The colors of the corners (top left, top right, bottom right, bottom left) at `(x, y)`, `0.0..=1.0`.
-fn corner_mix([top_left, top_right, bottom_right, bottom_left]: [[f32; 3]; 4], x: f32, y: f32) -> [f32; 3] {
-    // Bent, or the colors would meet in a cross.
-    let (across, down) = (
-        smooth(0.14_f32.mul_add(y.mul_add(4.2, 0.5).sin(), x)),
-        smooth(0.16_f32.mul_add(x.mul_add(4.8, 2.4).sin(), y)),
-    );
-    mix(mix(top_left, top_right, across), mix(bottom_left, bottom_right, across), down)
+/// A light out of focus: an ellipse, brightest in its middle, that fades out without an edge.
+struct Light {
+    /// Its middle and how far it reaches, as shares of the window's width and height.
+    center: (f32, f32),
+    reach: (f32, f32),
+    /// How much its lower part leans to the right.
+    lean: f32,
+    /// Its share in the middle: `0.0..=1.0`.
+    strength: f32,
 }
 
-/// A fold across the window. Its upper edge is a wave: `y = height + rise * x + bend * sin(..)`.
-struct Fold {
-    height: f32,
-    rise: f32,
-    bend: f32,
-    /// Where the wave starts.
-    phase: f32,
-    /// How much brighter its edge is, and how dark it is behind it: `0.0..=1.0`.
-    light: f32,
-    shade: f32,
-}
-
-const FOLDS: [Fold; 3] = [
-    Fold { height: 0.30, rise: -0.25, bend: 0.12, phase: 0.4, light: 0.45, shade: 0.55 },
-    Fold { height: 0.72, rise: -0.35, bend: 0.14, phase: 2.2, light: 0.50, shade: 0.60 },
-    Fold { height: 1.12, rise: -0.30, bend: 0.10, phase: 4.0, light: 0.40, shade: 0.50 },
+/// Of `wall1`, `wall2`, `wall3` and `wall4`.
+const LIGHTS: [Light; 4] = [
+    Light { center: (0.30, 0.00), reach: (0.42, 0.50), lean: -0.15, strength: 1.0 },
+    Light { center: (1.00, 0.52), reach: (0.22, 0.42), lean: 0.10, strength: 0.9 },
+    Light { center: (0.80, 1.02), reach: (0.34, 0.36), lean: 0.20, strength: 0.9 },
+    Light { center: (0.10, 0.66), reach: (0.30, 0.46), lean: 0.25, strength: 0.8 },
 ];
 
-impl Fold {
-    /// The `(light, shade)` at `(x, y)`: the light along the edge, the shade above it, which the fold lies in front of.
-    fn at(&self, x: f32, y: f32) -> (f32, f32) {
-        let edge = self.bend.mul_add(x.mul_add(4.5, self.phase).sin(), self.rise.mul_add(x, self.height));
-        let below = y - edge;
-        let light = (-(below - 0.05).max(0.0) * 9.0).exp() * smooth(below / 0.05);
-        let shade = (below.min(0.0) * 6.0).exp() * smooth(1.0 - below / 0.05);
-        (self.light * light, self.shade * shade)
+impl Light {
+    /// Its share at `(x, y)`.
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let down = y - self.center.1;
+        let across = self.lean.mul_add(-down, x - self.center.0);
+        let away = (across / self.reach.0).hypot(down / self.reach.1);
+        self.strength * (-2.2 * away * away).exp()
     }
-}
-
-/// `c` brighter by the share `by`, as colorful as it was: a pastel does not turn white.
-fn brighten(c: [f32; 3], by: f32) -> [f32; 3] {
-    let most = 255.0 / c.into_iter().fold(1.0, f32::max);
-    c.map(|v| v * (1.0 + by).min(most))
 }
 
 fn mix(from: [f32; 3], to: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|k| f32::mul_add(to[k] - from[k], t, from[k]))
-}
-
-/// From `0.0` to `1.0` with a soft start and end.
-fn smooth(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * 2.0_f32.mul_add(-t, 3.0)
 }
 
 /// The wallpaper as a texture, cached for the palette.
@@ -178,6 +154,31 @@ pub fn glass_shape(ctx: &egui::Context, rect: Rect, radius: CornerRadius) -> egu
 mod tests {
     use super::*;
 
+    /// Text stays readable wherever it is over the wallpaper and the window's glass: WCAG's 4.5 : 1.
+    #[test]
+    fn text_is_readable_all_over_the_wallpaper() {
+        /// `over` on `under`, in gamma space as egui blends.
+        fn blend(over: Color32, under: [f32; 3]) -> [f32; 3] {
+            let [r, g, b, a] = over.to_array().map(f32::from);
+            let kept = 1.0 - a / 255.0;
+            [r, g, b].iter().zip(under).map(|(o, u)| u.mul_add(kept, *o)).collect::<Vec<_>>().try_into().unwrap()
+        }
+        fn luminance(c: [f32; 3]) -> f32 {
+            let [r, g, b] = c.map(|v| ((v / 255.0 + 0.055) / 1.055).powf(2.4));
+            0.0722_f32.mul_add(b, 0.7152_f32.mul_add(g, 0.2126 * r)) + 0.05
+        }
+
+        for palette in [Palette::dark(), Palette::light()] {
+            for pixel in wallpaper_image(&palette).pixels() {
+                let [r, g, b, _] = pixel.to_array().map(f32::from);
+                let glass = blend(palette.glass, [r, g, b]);
+                let (ground, text) = (luminance(glass), luminance(blend(palette.text2, glass)));
+                let contrast = ground.max(text) / ground.min(text);
+                assert!(contrast >= 4.5, "{contrast} on {pixel:?}");
+            }
+        }
+    }
+
     /// Frosted sheets sample the wallpaper as it is, in place of a blurred one.
     #[test]
     fn the_wallpaper_has_no_sharp_edge() {
@@ -186,7 +187,7 @@ mod tests {
             for row in image.pixels().chunks(WALL_W) {
                 for pair in row.windows(2) {
                     let (left, right) = (pair[0].to_array(), pair[1].to_array());
-                    assert!(left.iter().zip(right).all(|(a, b)| a.abs_diff(b) <= 16), "{left:?} {right:?}");
+                    assert!(left.iter().zip(right).all(|(a, b)| a.abs_diff(b) <= 4), "{left:?} {right:?}");
                 }
             }
         }

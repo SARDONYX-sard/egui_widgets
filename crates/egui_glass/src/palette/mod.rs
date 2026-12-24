@@ -158,7 +158,7 @@ impl Palette {
             warn: Color32::from_rgb(0xd9, 0x7f, 0x00),
             ok: Color32::from_rgb(0x30, 0xd1, 0x58),
             text: Color32::from_rgb(0x1d, 0x1d, 0x1f),
-            text2: rgba(29, 29, 31, 0.62),
+            text2: rgba(29, 29, 31, 0.66),
             text3: rgba(29, 29, 31, 0.38),
             line: rgba(0, 0, 0, 0.08),
             line_strong: rgba(0, 0, 0, 0.14),
@@ -172,11 +172,12 @@ impl Palette {
             fill2: rgba(0, 0, 0, 0.08),
             control: rgba(255, 255, 255, 0.75),
             sel: rgba(10, 132, 255, 0.9),
-            wall1: Color32::from_rgb(0xa7, 0xc7, 0xff),
-            wall2: Color32::from_rgb(0xf7, 0xb2, 0xd9),
-            wall3: Color32::from_rgb(0xff, 0xd5, 0x9e),
-            wall4: Color32::from_rgb(0xb6, 0xf0, 0xde),
-            wall_base: Color32::from_rgb(0xe9, 0xec, 0xf5),
+            // Plain, as the dark one's: a light gray, white controls stand out from it.
+            wall1: Color32::from_rgb(0xdc, 0xdc, 0xe0),
+            wall2: Color32::from_rgb(0xd8, 0xd8, 0xdc),
+            wall3: Color32::from_rgb(0xd2, 0xd2, 0xd7),
+            wall4: Color32::from_rgb(0xd5, 0xd5, 0xda),
+            wall_base: Color32::from_rgb(0xd6, 0xd6, 0xdb),
         }
     }
 
@@ -200,7 +201,7 @@ impl Palette {
             text3: rgba(245, 245, 247, 0.36),
             line: rgba(255, 255, 255, 0.08),
             line_strong: rgba(255, 255, 255, 0.14),
-            glass: rgba(40, 40, 48, 0.5),
+            glass: rgba(22, 22, 25, 0.45),
             glass_strong: rgba(28, 28, 34, 0.86),
             sheet: rgba(30, 30, 36, 0.94),
             glass_border: rgba(255, 255, 255, 0.12),
@@ -210,11 +211,12 @@ impl Palette {
             fill2: rgba(255, 255, 255, 0.1),
             control: rgba(255, 255, 255, 0.1),
             sel: rgba(10, 132, 255, 0.9),
-            wall1: Color32::from_rgb(0x1b, 0x3a, 0x8a),
-            wall2: Color32::from_rgb(0x6b, 0x1f, 0x5c),
-            wall3: Color32::from_rgb(0x8a, 0x4a, 0x12),
-            wall4: Color32::from_rgb(0x0f, 0x5a, 0x4a),
-            wall_base: Color32::from_rgb(0x0d, 0x0f, 0x1a),
+            // Plain, as a window in macOS's dark mode: near black, a little lighter at the top.
+            wall1: Color32::from_rgb(0x1d, 0x1d, 0x20),
+            wall2: Color32::from_rgb(0x17, 0x17, 0x19),
+            wall3: Color32::from_rgb(0x13, 0x13, 0x15),
+            wall4: Color32::from_rgb(0x16, 0x16, 0x18),
+            wall_base: Color32::from_rgb(0x10, 0x10, 0x12),
         }
     }
 
