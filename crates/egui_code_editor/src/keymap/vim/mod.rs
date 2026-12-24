@@ -290,7 +290,7 @@ impl VimState {
             range
         };
         match self.mode {
-            Mode::Visual => range(lo, (hi + 1).min(buf.len())),
+            Mode::Visual => range(lo, hi.saturating_add(1).min(buf.len())),
             Mode::VisualLine => range(buf.line_start(lo), buf.line_end(hi)),
             // The block is drawn by the editor (see `block_ranges`); egui has only one selection.
             Mode::Normal | Mode::Insert | Mode::VisualBlock => CCursorRange::one(CCursor::new(self.cursor)),
@@ -445,7 +445,7 @@ mod tests {
     /// Simulates typing in Insert mode (done by the `TextEdit`, not by Vim).
     fn type_text(vim: &mut VimState, exec: &mut exec::Exec<'_, '_>, text: &str) {
         exec.editing.replace(vim.cursor..vim.cursor, text);
-        vim.cursor += text.chars().count();
+        vim.cursor = vim.cursor.saturating_add(text.chars().count());
     }
 
     #[test]

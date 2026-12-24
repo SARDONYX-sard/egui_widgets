@@ -16,12 +16,12 @@ pub struct LinePos {
 impl LinePos {
     /// Line/column -> char index. A column past the line end clamps to the line end.
     pub fn to_char_index(self, text: &str) -> usize {
-        let mut index = 0;
+        let mut index = 0_usize;
         for (line_no, line) in text.split('\n').enumerate() {
             if line_no == self.line {
-                return index + self.column.min(line.chars().count());
+                return index.saturating_add(self.column.min(line.chars().count()));
             }
-            index += line.chars().count() + 1; // + '\n'
+            index = index.saturating_add(line.chars().count().saturating_add(1)); // + '\n'
         }
         index.saturating_sub(1)
     }

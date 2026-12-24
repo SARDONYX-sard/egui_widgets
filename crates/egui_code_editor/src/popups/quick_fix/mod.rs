@@ -39,12 +39,12 @@ impl QuickFixMenu {
                 i.consume_key(Modifiers::NONE, Key::Escape),
             )
         });
-        let last = fixes.len() - 1;
+        let last = fixes.len().saturating_sub(1);
         if up {
             *selected = selected.checked_sub(1).unwrap_or(last);
         }
         if down {
-            *selected = if *selected >= last { 0 } else { *selected + 1 };
+            *selected = if *selected >= last { 0 } else { (*selected).saturating_add(1) };
         }
         if escape {
             self.open = None;

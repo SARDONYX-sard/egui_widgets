@@ -106,18 +106,18 @@ impl VimState {
         if self.repeat.replay_depth >= MAX_REPLAY_DEPTH {
             return;
         }
-        self.repeat.replay_depth += 1;
+        self.repeat.replay_depth = self.repeat.replay_depth.saturating_add(1);
         for step in steps {
             match step {
                 Step::Key(key) => self.feed(*key, exec),
                 Step::Insert(text) if self.mode == Mode::Insert => {
                     exec.edit(self.cursor..self.cursor, text);
-                    self.cursor += text.chars().count();
+                    self.cursor = self.cursor.saturating_add(text.chars().count());
                 }
                 Step::Insert(_) => {}
             }
         }
-        self.repeat.replay_depth -= 1;
+        self.repeat.replay_depth = self.repeat.replay_depth.saturating_sub(1);
     }
 
     /// Called when Insert mode is left: completes the pending `.` change and the macro step.

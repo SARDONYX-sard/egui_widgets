@@ -44,14 +44,14 @@ impl VimState {
                 self.cursor = line_start;
             }
             VimKey::Ctrl(c @ ('t' | 'd')) => {
-                let before = exec.buf().line_end(cur) - line_start;
+                let before = exec.buf().line_end(cur).saturating_sub(line_start);
                 let line = exec.buf().line_of(cur);
                 self.shift_lines(line, line, c == 't', exec);
-                let after = exec.buf().line_end(line_start) - line_start;
+                let after = exec.buf().line_end(line_start).saturating_sub(line_start);
                 self.cursor = if after >= before {
-                    cur + (after - before)
+                    cur.saturating_add(after.saturating_sub(before))
                 } else {
-                    cur.saturating_sub(before - after).max(line_start)
+                    cur.saturating_sub(before.saturating_sub(after)).max(line_start)
                 };
             }
             _ => {}

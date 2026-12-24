@@ -94,7 +94,7 @@ impl VimState {
             }
             VimKey::Ctrl('u') => prompt.text.clear(),
             VimKey::Ctrl('w') => {
-                let kept = prompt.text.trim_end().rfind(' ').map_or(0, |i| i + 1);
+                let kept = prompt.text.trim_end().rfind(' ').map_or(0, |i| i.saturating_add(1));
                 prompt.text.truncate(kept);
             }
             VimKey::Esc => {
@@ -200,8 +200,8 @@ fn url_at(buf: Buffer<'_>, at: usize) -> Option<&str> {
     if !buf.char_at(at).is_some_and(|c| is_in(&c)) {
         return None;
     }
-    let start = at - buf.before(at).chars().rev().take_while(is_in).count();
-    let end = at + buf.from(at).chars().take_while(is_in).count();
+    let start = at.saturating_sub(buf.before(at).chars().rev().take_while(is_in).count());
+    let end = at.saturating_add(buf.from(at).chars().take_while(is_in).count());
 
     let word = buf.slice(start..end).trim_end_matches(['.', ',', ';', ':', '!', '?']);
     ["https://", "http://", "file://"].iter().any(|scheme| word.starts_with(scheme)).then_some(word)

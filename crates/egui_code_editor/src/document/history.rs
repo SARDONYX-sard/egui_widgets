@@ -27,22 +27,22 @@ pub(super) struct Edit {
 impl Edit {
     /// The bytes [`Self::inserted`] is at.
     const fn inserted_range(&self) -> Range<usize> {
-        self.at..self.at + self.inserted.len()
+        self.at..self.at.saturating_add(self.inserted.len())
     }
 
     const fn bytes(&self) -> usize {
-        self.removed.len() + self.inserted.len()
+        self.removed.len().saturating_add(self.inserted.len())
     }
 
     /// Takes in a later edit of what this one put in. e.g. typing: `fo` then `o` at its end -> `foo`;
     /// an input method: `ｋ` -> `か` -> `仮`. Gives it back if it is somewhere else.
     fn join(&mut self, next: Self) -> Option<Self> {
         let range = self.inserted_range();
-        let end = next.at + next.removed.len();
+        let end = next.at.saturating_add(next.removed.len());
         if next.at < range.start || range.end < end {
             return Some(next);
         }
-        self.inserted.replace_range(next.at - self.at..end - self.at, &next.inserted);
+        self.inserted.replace_range(next.at.saturating_sub(self.at)..end.saturating_sub(self.at), &next.inserted);
         None
     }
 }
@@ -97,13 +97,13 @@ impl History {
         self.redos.clear();
         match (self.next.take(), self.undos.back_mut()) {
             (None, Some(step)) => {
-                self.bytes += edit.bytes();
+                self.bytes = self.bytes.saturating_add(edit.bytes());
                 let apart = match step.edits.last_mut() {
                     Some(last) => {
-                        let apart_bytes = last.bytes() + edit.bytes();
+                        let apart_bytes = last.bytes().saturating_add(edit.bytes());
                         let apart = last.join(edit);
                         if apart.is_none() {
-                            self.bytes = self.bytes + last.bytes() - apart_bytes;
+                            self.bytes = self.bytes.saturating_add(last.bytes()).saturating_sub(apart_bytes);
                         }
                         apart
                     }
@@ -119,7 +119,7 @@ impl History {
                 }
             }
             (cursor, _) => {
-                self.bytes += edit.bytes();
+                self.bytes = self.bytes.saturating_add(edit.bytes());
                 self.undos.push_back(Step { edits: vec![edit], cursor: cursor.unwrap_or(0) });
             }
         }
@@ -146,7 +146,7 @@ impl History {
     /// The step to do again: its edits, in their order.
     pub(super) fn redone(&mut self) -> Option<&Step> {
         let step = self.redos.pop()?;
-        self.bytes += step.bytes();
+        self.bytes = self.bytes.saturating_add(step.bytes());
         self.next = Some(step.cursor);
         self.undos.push_back(step);
         self.undos.back()
@@ -157,8 +157,8 @@ impl History {
 mod tests {
     use super::*;
 
-    fn edits(step: Option<&Step>) -> Option<(&[Edit], usize)> {
-        step.map(|step| (step.edits.as_slice(), step.cursor))
+    fn parts(step: &Step) -> (&[Edit], usize) {
+        (&step.edits, step.cursor)
     }
 
     fn edit(at: usize, removed: &str, inserted: &str) -> Edit {
@@ -174,9 +174,9 @@ mod tests {
             history.push(next);
         }
         assert_eq!(history.bytes, "a仮".len());
-        assert_eq!(edits(history.undone()), Some((&[edit(3, "", "a仮")][..], 3)));
+        assert_eq!(history.undone().map(parts), Some((&[edit(3, "", "a仮")][..], 3)));
         assert_eq!(history.bytes, 0);
-        assert_eq!(edits(history.redone()), Some((&[edit(3, "", "a仮")][..], 3)));
+        assert_eq!(history.redone().map(parts), Some((&[edit(3, "", "a仮")][..], 3)));
 
         history.push(edit(0, "", "x"));
         assert_eq!(history.undos.len(), 2, "after an undo or a redo: a step of its own");
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(history.undone(), None);
         assert_eq!(history.bytes, 0);
         history.push(edit(3, "", "c"));
-        assert_eq!(edits(history.undone()), Some((&[edit(3, "", "c")][..], 3)));
+        assert_eq!(history.undone().map(parts), Some((&[edit(3, "", "c")][..], 3)));
     }
 
     #[test]
@@ -202,7 +202,7 @@ mod tests {
         history.begin(0);
         history.push(edit(9, "b", ""));
         history.push(edit(5, "a", ""));
-        assert_eq!(edits(history.undone()), Some((&[edit(9, "b", ""), edit(5, "a", "")][..], 0)));
+        assert_eq!(history.undone().map(parts), Some((&[edit(9, "b", ""), edit(5, "a", "")][..], 0)));
         assert_eq!(history.undone(), None);
     }
 

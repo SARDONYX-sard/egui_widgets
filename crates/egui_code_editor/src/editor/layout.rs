@@ -264,7 +264,7 @@ mod tests {
 
     impl Language for Counted {
         fn highlight(&self, _line: &str, _visuals: &egui::Visuals) -> Vec<(Range<usize>, Color32)> {
-            self.colored.set(self.colored.get() + 1);
+            self.colored.set(self.colored.get().saturating_add(1));
             Vec::new()
         }
 

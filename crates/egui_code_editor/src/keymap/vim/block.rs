@@ -20,7 +20,7 @@ pub(crate) const TAB_WIDTH: usize = 4;
 
 /// The display column after `c` at display column `at`.
 const fn next_column(at: usize, c: char) -> usize {
-    if c == '\t' { (at / TAB_WIDTH + 1) * TAB_WIDTH } else { at + 1 }
+    if c == '\t' { (at / TAB_WIDTH).saturating_add(1).saturating_mul(TAB_WIDTH) } else { at.saturating_add(1) }
 }
 
 /// How many display columns `text` takes from the start of its line (a tab advances to the next
@@ -42,7 +42,7 @@ fn byte_at(line: &str, target: usize) -> usize {
 /// The bytes of `line` covering the display columns `left..=right`: empty past its end.
 fn bytes_between(line: &str, left: usize, right: usize) -> Range<usize> {
     let last = byte_at(line, right);
-    byte_at(line, left)..last + line[last..].chars().next().map_or(0, char::len_utf8)
+    byte_at(line, left)..last.saturating_add(line[last..].chars().next().map_or(0, char::len_utf8))
 }
 
 /// Puts `with` into `line` at display column `column`, a line shorter than that filled up with spaces.
@@ -79,10 +79,10 @@ impl VimState {
         let chars = |line: usize| {
             let (start, line) = (buf.line_chars(line).start, buf.line(line));
             let Range { start: from, end: to } = bytes_between(line, left, right);
-            let from_char = start + line[..from].chars().count();
-            from_char..from_char + line[from..to].chars().count()
+            let from_char = start.saturating_add(line[..from].chars().count());
+            from_char..from_char.saturating_add(line[from..to].chars().count())
         };
-        (first.max(lines.start)..(last + 1).min(lines.end)).map(chars).collect()
+        (first.max(lines.start)..last.saturating_add(1).min(lines.end)).map(chars).collect()
     }
 
     /// The block to draw on `lines`, if Visual block mode is on.
@@ -119,7 +119,7 @@ impl VimState {
                 self.start_block_insert((first, last), left, false, exec);
             }
             'I' => self.start_block_insert((first, last), left, false, exec),
-            'A' => self.start_block_insert((first, last), right + 1, true, exec),
+            'A' => self.start_block_insert((first, last), right.saturating_add(1), true, exec),
             '~' | 'u' | 'U' => {
                 let op = match c {
                     'u' => Operator::Lower,
@@ -175,10 +175,10 @@ impl VimState {
 
     /// `O`: the cursor goes to the other side of the block, on its own line.
     fn swap_block_sides(&mut self, buf: Buffer<'_>) {
-        let column = |i: usize| i - buf.line_start(i);
+        let column = |i: usize| i.saturating_sub(buf.line_start(i));
         let (anchor_col, cursor_col) = (column(self.anchor), column(self.cursor));
         let line_start = |i: usize| buf.line_start(i);
-        let clamp = |start: usize, col: usize| start + col.min(buf.line_end(start) - start);
+        let clamp = |start: usize, col: usize| start.saturating_add(col.min(buf.line_end(start).saturating_sub(start)));
         let (anchor_start, cursor_start) = (line_start(self.anchor), line_start(self.cursor));
         self.anchor = clamp(anchor_start, cursor_col);
         self.cursor = clamp(cursor_start, anchor_col);
@@ -201,7 +201,8 @@ impl VimState {
         }
         self.cursor = char_at_column(exec.buf(), first, column);
         self.mode = Mode::Insert;
-        self.block_insert = (last > first).then_some(BlockInsert { lines: (first + 1, last), column, append });
+        self.block_insert =
+            (last > first).then_some(BlockInsert { lines: (first.saturating_add(1), last), column, append });
     }
 
     /// Copies `typed` (the text typed on the first line) to the other lines of the block.
@@ -212,7 +213,7 @@ impl VimState {
         // Only plain one-line insertions are repeated, like Vim.
         let Some(text) = typed.filter(|t| !t.is_empty() && !t.contains('\n')) else { return };
 
-        let last = last.min(exec.buf().line_count() - 1);
+        let last = last.min(exec.buf().line_count().saturating_sub(1));
         exec.rewrite_lines((first.min(last), last), |line, out| {
             // `I` skips lines that end before the block.
             if append || width(line) >= column {
@@ -229,7 +230,7 @@ impl VimState {
         let buf = exec.buf();
         let first = buf.line_of(self.cursor);
         let line = buf.line_chars(first);
-        let at = self.cursor + usize::from(after && !line.is_empty());
+        let at = self.cursor.saturating_add(usize::from(after && !line.is_empty()));
         let column = width(buf.slice(line.start..at));
 
         let mut pasted = String::new();
@@ -237,9 +238,9 @@ impl VimState {
             if n > 0 {
                 pasted.push('\n');
             }
-            insert_at(buf.line(first + n), column, part, &mut pasted);
+            insert_at(buf.line(first.saturating_add(n)), column, part, &mut pasted);
         }
-        let last = first + text.matches('\n').count();
+        let last = first.saturating_add(text.matches('\n').count());
         exec.edit(line.start..buf.line_chars(last).end, &pasted);
         self.cursor = at;
     }
@@ -248,7 +249,7 @@ impl VimState {
 /// The char of line `line` covering display column `column`, or its end.
 fn char_at_column(buf: Buffer<'_>, line: usize, column: usize) -> usize {
     let text = buf.line(line);
-    buf.line_chars(line).start + text[..byte_at(text, column)].chars().count()
+    buf.line_chars(line).start.saturating_add(text[..byte_at(text, column)].chars().count())
 }
 
 #[cfg(test)]

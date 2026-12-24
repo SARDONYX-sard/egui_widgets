@@ -169,7 +169,7 @@ impl InlineDiff {
     /// hover text. Returns the line to go to if one was clicked; nothing is drawn without changes.
     pub fn nav(&self, ui: &mut egui::Ui, cursor_line: usize, hover: &str) -> Option<usize> {
         let (at, count) = self.position(cursor_line)?;
-        ui.label(format!("{}/{count}", at + 1));
+        ui.label(format!("{}/{count}", at.saturating_add(1)));
 
         let mut line = None;
         for (forward, glyph) in [(true, "▼"), (false, "▲")] {

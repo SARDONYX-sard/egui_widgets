@@ -32,7 +32,7 @@ type Lines = (usize, usize);
 impl VimState {
     pub(super) fn run_ex(&mut self, line: &str, exec: &mut Exec<'_, '_>) {
         let current = exec.buf().line_of(self.cursor);
-        let last = exec.buf().line_count() - 1;
+        let last = exec.buf().line_count().saturating_sub(1);
         let (range, command) = self.parse_range(line, exec.buf());
         let command = command.trim();
 
@@ -82,7 +82,7 @@ impl VimState {
     /// Splits `'<,'>sort` into the range and `sort`.
     fn parse_range<'a>(&self, line: &'a str, buf: Buffer<'_>) -> (Option<Lines>, &'a str) {
         let current = buf.line_of(self.cursor);
-        let last = buf.line_count() - 1;
+        let last = buf.line_count().saturating_sub(1);
         if let Some(rest) = line.strip_prefix('%') {
             return (Some((0, last)), rest);
         }
@@ -133,7 +133,7 @@ impl VimState {
 
         let buf = exec.buf();
         let block = buf.nth_line_start(from)..buf.line_chars(to).end;
-        let (mut count, mut changed_lines) = (0, 0);
+        let (mut count, mut changed_lines) = (0_usize, 0_usize);
         let mut replaced = String::with_capacity(buf.slice(block.clone()).len());
         for line in from..=to {
             if line > from {
@@ -141,8 +141,8 @@ impl VimState {
             }
             let matches = matcher.byte_ranges(buf.line(line)).take(if every { usize::MAX } else { 1 });
             let in_line = replace_ranges(buf.line(line), matches, replacement, &mut replaced);
-            count += in_line;
-            changed_lines += usize::from(in_line > 0);
+            count = count.saturating_add(in_line);
+            changed_lines = changed_lines.saturating_add(usize::from(in_line > 0));
         }
 
         if count == 0 {
@@ -223,12 +223,12 @@ fn strip_command<'a>(command: &'a str, names: &[&str]) -> Option<&'a str> {
 
 /// Puts `line` with the bytes `ranges` replaced by `with` at the end of `out`. Returns how many were.
 fn replace_ranges(line: &str, ranges: impl Iterator<Item = Range<usize>>, with: &str, out: &mut String) -> usize {
-    let (mut copied, mut count) = (0, 0);
+    let (mut copied, mut count) = (0, 0_usize);
     for range in ranges {
         out.push_str(&line[copied..range.start]);
         out.push_str(with);
         copied = range.end;
-        count += 1;
+        count = count.saturating_add(1);
     }
     out.push_str(&line[copied..]);
     count

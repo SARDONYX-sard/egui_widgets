@@ -63,12 +63,12 @@ impl Marks {
             if self.jump_pos == self.jumps.len() && self.jumps.iter().last() != Some(&current) {
                 self.jumps.push_back(current);
             }
-            self.jump_pos -= 1;
+            self.jump_pos = self.jump_pos.saturating_sub(1);
         } else {
-            if self.jump_pos + 1 >= self.jumps.len() {
+            if self.jump_pos.saturating_add(1) >= self.jumps.len() {
                 return None;
             }
-            self.jump_pos += 1;
+            self.jump_pos = self.jump_pos.saturating_add(1);
         }
         self.jumps.get(self.jump_pos).copied()
     }

@@ -44,7 +44,7 @@ pub(super) fn tag_near(buf: Buffer<'_>, cur: usize) -> Option<usize> {
     let line = buf.line_chars(buf.line_of(cur));
     let is_tag = |at: usize| tag_of(buf.from(at)).is_some();
     // In a tag: its `<` is before the cursor with no `>` between (the cursor may be on the `>`).
-    let on_line = buf.back_from((cur + 1).min(line.end)).take_while(|(j, _)| *j >= line.start);
+    let on_line = buf.back_from(cur.saturating_add(1).min(line.end)).take_while(|(j, _)| *j >= line.start);
     let opened = on_line.filter(|&(j, c)| c == '<' || (c == '>' && j < cur)).map(|(j, c)| (j, c == '<')).next();
     if let Some((at, true)) = opened
         && is_tag(at)
@@ -71,7 +71,7 @@ pub(super) fn matching_tag(buf: Buffer<'_>, at: usize) -> Option<usize> {
     let mut is_partner = |byte: usize| {
         let Some(other) = tag_of(&buf.text[byte..]).filter(|other| other.name == tag.name) else { return false };
         if other.closing == tag.closing {
-            depth += 1;
+            depth = depth.saturating_add(1);
             return false;
         }
         let found = depth == 0;
@@ -81,8 +81,8 @@ pub(super) fn matching_tag(buf: Buffer<'_>, at: usize) -> Option<usize> {
     let found = if tag.closing {
         buf.text[..start].rmatch_indices('<').map(|(byte, _)| byte).find(|&byte| is_partner(byte))
     } else {
-        let after = start + 1;
-        buf.text[after..].match_indices('<').map(|(byte, _)| after + byte).find(|&byte| is_partner(byte))
+        let after = start.saturating_add(1);
+        buf.text[after..].match_indices('<').map(|(byte, _)| after.saturating_add(byte)).find(|&byte| is_partner(byte))
     };
     found.map(|byte| buf.char_of_byte(byte))
 }

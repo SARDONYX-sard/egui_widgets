@@ -126,7 +126,7 @@ mod tests {
     impl Language for Brackets {
         fn prepare_rename(&self, text: &str, line: usize, _column: usize) -> Option<Range<usize>> {
             let line = text.split('\n').nth(line)?;
-            Some(line.find('[')? + 1..line.find(']')?)
+            Some(line.find('[')?.saturating_add(1)..line.find(']')?)
         }
 
         fn rename(

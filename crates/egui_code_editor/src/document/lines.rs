@@ -89,14 +89,16 @@ impl LineIndex {
     #[inline]
     pub(crate) fn byte_range(&self, line: usize) -> Range<usize> {
         let Some(start) = self.lines.get(line) else { return self.bytes..self.bytes };
-        start.byte as usize..self.lines.get(line + 1).map_or(self.bytes, |next| next.byte as usize - 1)
+        start.byte as usize
+            ..self.lines.get(line.saturating_add(1)).map_or(self.bytes, |next| (next.byte as usize).saturating_sub(1))
     }
 
     /// The chars of line `line`, its `\n` left out. Past the last line: empty, at the end.
     #[inline]
     pub(crate) fn char_range(&self, line: usize) -> Range<usize> {
         let Some(start) = self.lines.get(line) else { return self.chars..self.chars };
-        start.char as usize..self.lines.get(line + 1).map_or(self.chars, |next| next.char as usize - 1)
+        start.char as usize
+            ..self.lines.get(line.saturating_add(1)).map_or(self.chars, |next| (next.char as usize).saturating_sub(1))
     }
 
     /// The line the char `at` is on (its `\n` is of the line it ends), or the last one.
@@ -115,12 +117,15 @@ impl LineIndex {
     /// only the lines the edit is in.
     pub(crate) fn edited(&mut self, text: &str, at: usize, removed: usize, inserted: usize) {
         let first = self.line_of_byte(at);
-        let last = self.line_of_byte(at + removed);
+        let last = self.line_of_byte(at.saturating_add(removed));
         let start = self.lines[first];
-        let old_end = self.lines.get(last + 1).map_or((self.bytes, self.chars), |l| (l.byte as usize, l.char as usize));
+        let old_end = self
+            .lines
+            .get(last.saturating_add(1))
+            .map_or((self.bytes, self.chars), |l| (l.byte as usize, l.char as usize));
 
-        let end = old_end.0 - removed + inserted;
-        let is_last = last + 1 == self.lines.len();
+        let end = old_end.0.saturating_sub(removed).saturating_add(inserted);
+        let is_last = last.saturating_add(1) == self.lines.len();
         let (new_lines, end_char) = read_lines(&text[start.byte as usize..end], start, is_last);
         let below = first.saturating_add(new_lines.len());
         // Gone through again only if what is taken out may have been the widest, or the only `\r\n`.
@@ -133,7 +138,7 @@ impl LineIndex {
         self.lines.splice(first..=last, new_lines);
 
         self.bytes = text.len();
-        self.chars = self.chars - old_end.1 + end_char;
+        self.chars = self.chars.saturating_sub(old_end.1).saturating_add(end_char);
         let shift_byte = narrow(end).wrapping_sub(narrow(old_end.0));
         let shift_char = narrow(end_char).wrapping_sub(narrow(old_end.1));
         for line in &mut self.lines[below..] {
@@ -158,8 +163,8 @@ fn read_lines(text: &str, start: Line, is_last: bool) -> (Vec<Line>, usize) {
             columns: narrow(columns),
             crlf: line.ends_with("\r\n"),
         });
-        byte += line.len();
-        char += chars;
+        byte = byte.saturating_add(line.len());
+        char = char.saturating_add(chars);
     }
     if is_last && (text.is_empty() || text.ends_with('\n')) {
         lines.push(Line { byte: narrow(byte), char: narrow(char), columns: 0, crlf: false });
@@ -174,7 +179,7 @@ fn measure(line: &str) -> (usize, usize) {
     let chars = if line.is_ascii() { line.len() } else { line.chars().count() };
     // (Each char that is not ASCII has a byte that starts it, all at or above 0xc0.)
     let wide = if chars == line.len() { 0 } else { line.bytes().filter(|byte| *byte >= 0xc0).count() };
-    (chars, chars + wide + tabs * (TAB_COLUMNS - 1))
+    (chars, chars.saturating_add(wide).saturating_add(tabs.saturating_mul(TAB_COLUMNS - 1)))
 }
 
 /// Texts are far below 4 GB; a larger one is cut off rather than wrapped around.

@@ -266,7 +266,8 @@ pub(crate) fn whitespace(ui: &egui::Ui, placed: &Placed) {
             let left = row.left() + glyph.pos.x;
             let rect = Rect::from_x_y_ranges(left..=left + glyph.advance_width, row.y_range());
             if leading {
-                let color = RAINBOW.iter().cycle().nth(level % RAINBOW.len()).copied().unwrap_or_default();
+                let color =
+                    RAINBOW.get(level.checked_rem(RAINBOW.len()).unwrap_or_default()).copied().unwrap_or_default();
                 painter.rect_filled(rect, 0.0, color.gamma_multiply(0.07));
                 spaces = if is_tab { 4 } else { spaces.saturating_add(1) };
                 if spaces == 4 {

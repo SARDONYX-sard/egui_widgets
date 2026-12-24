@@ -180,7 +180,7 @@ impl SearchView {
                 };
                 edits.extend(found.into_iter().map(|(range, new_text)| {
                     let start = line_text[..range.start].chars().count();
-                    let columns = start..start + line_text[range].chars().count();
+                    let columns = start..start.saturating_add(line_text[range].chars().count());
                     DocumentEdit { document: document.into(), line, columns, new_text }
                 }));
             }
@@ -205,14 +205,14 @@ impl SearchView {
     ///
     /// e.g. hits `#1:3`, `#1:9`, `#2:0` -> `#1 (2)`, `#1:3`, `#1:9`, `#2 (1)`, `#2:0`
     fn rows(&self) -> Vec<Row> {
-        let mut rows = Vec::with_capacity(self.hits.len() + 16);
+        let mut rows = Vec::with_capacity(self.hits.len().saturating_add(16));
         let mut at = 0;
         for group in self.hits.chunk_by(|a, b| a.document == b.document) {
             rows.push(Row::Document { first: at, count: group.len() });
             if !self.folded.contains(&group[0].document) {
-                rows.extend((at..at + group.len()).map(Row::Hit));
+                rows.extend((at..at.saturating_add(group.len())).map(Row::Hit));
             }
-            at += group.len();
+            at = at.saturating_add(group.len());
         }
         rows
     }
@@ -426,7 +426,10 @@ fn hit_row(
             return Some(HitClick::Replace);
         }
     }
-    response.on_hover_text(format!("{}:{}", hit.document, hit.line + 1)).clicked().then_some(HitClick::Open)
+    response
+        .on_hover_text(format!("{}:{}", hit.document, hit.line.saturating_add(1)))
+        .clicked()
+        .then_some(HitClick::Open)
 }
 
 /// `text` as `language` colors it, with the byte ranges `matches` on VS Code's tint of a match.

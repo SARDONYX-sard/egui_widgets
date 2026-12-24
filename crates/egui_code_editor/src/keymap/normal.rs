@@ -155,7 +155,7 @@ fn edit_of(
     let (start, end) = if primary.line <= secondary.line { (primary, secondary) } else { (secondary, primary) };
     let first = start.line;
     // A selection that ends at column 0 of a later line does not touch that line, as VS Code.
-    let last = if end.column == 0 && end.line > start.line { end.line - 1 } else { end.line };
+    let last = if end.column == 0 && end.line > start.line { end.line.saturating_sub(1) } else { end.line };
     let count = buf.line_count();
     // The chars of the lines `from..=to`, without the last `\n`.
     let lines = |from: usize, to: usize| buf.line_chars(from).start..buf.line_chars(to).end;
@@ -167,42 +167,48 @@ fn edit_of(
 
     Some(match op {
         LineOp::Delete => {
-            let range = if last + 1 < count {
-                lines(first, last).start..buf.line_chars(last + 1).start
+            let range = if last.saturating_add(1) < count {
+                lines(first, last).start..buf.line_chars(last.saturating_add(1)).start
             } else {
                 // The last line goes with the `\n` before it.
                 first.checked_sub(1).map_or(0, |before| buf.line_chars(before).end)..buf.len()
             };
-            let left = count - (last + 1 - first);
+            let left = count.saturating_sub(last.saturating_add(1).saturating_sub(first));
             let cursor = LinePos { line: first.min(left.saturating_sub(1)), column: primary.column };
             LineEdit { range, with: String::new(), ends: (cursor, cursor) }
         }
         LineOp::Move { up: true } => {
             let above = first.checked_sub(1)?;
             let with = format!("{block}\n{}", buf.line(above));
-            LineEdit { range: lines(above, last), with, ends: moved(&|line| line - 1) }
+            LineEdit { range: lines(above, last), with, ends: moved(&|line| line.saturating_sub(1)) }
         }
         LineOp::Move { up: false } => {
-            let below = Some(last + 1).filter(|below| *below < count)?;
+            let below = Some(last.saturating_add(1)).filter(|below| *below < count)?;
             let with = format!("{}\n{block}", buf.line(below));
-            LineEdit { range: lines(first, below), with, ends: moved(&|line| line + 1) }
+            LineEdit { range: lines(first, below), with, ends: moved(&|line| line.saturating_add(1)) }
         }
         LineOp::Copy { up } => {
             let at = lines(first, last).end;
             // Up: the cursor stays on the upper copy; down: it moves to the lower one.
-            let by = if up { 0 } else { last + 1 - first };
-            LineEdit { range: at..at, with: format!("\n{block}"), ends: moved(&|line| line + by) }
+            let by = if up { 0 } else { last.saturating_add(1).saturating_sub(first) };
+            LineEdit { range: at..at, with: format!("\n{block}"), ends: moved(&|line| line.saturating_add(by)) }
         }
         LineOp::Insert { above } => {
-            let (line, at) = if above { (first, lines(first, first).start) } else { (last + 1, lines(last, last).end) };
+            let (line, at) = if above {
+                (first, lines(first, first).start)
+            } else {
+                (last.saturating_add(1), lines(last, last).end)
+            };
             let cursor = LinePos { line, column: 0 };
             LineEdit { range: at..at, with: "\n".to_owned(), ends: (cursor, cursor) }
         }
         LineOp::ToggleComment => {
             let (with, edits) = comment::toggle(block, mark?)?;
             // The ends move with what was put in or taken out.
-            let follow =
-                |pos: LinePos| LinePos { column: comment::follow(pos.line - first, pos.column, &edits), ..pos };
+            let follow = |pos: LinePos| LinePos {
+                column: comment::follow(pos.line.saturating_sub(first), pos.column, &edits),
+                ..pos
+            };
             LineEdit { range: lines(first, last), with, ends: (follow(primary), follow(secondary)) }
         }
     })

@@ -105,7 +105,7 @@ pub(crate) fn show(
     (look, typing): (Look<'_>, Typing),
 ) -> AreaOutput {
     let font = Font::of(ui);
-    let before = (editing.buf().revision(), Selection::load(ui.ctx(), id));
+    let (revision, before) = (editing.buf().revision(), Selection::load(ui.ctx(), id));
     let mut selection = input::handle(ui, id, editing, (state, &font), typing);
 
     let stack = Stack::new(font, editing.buf().line_count(), look.inline_diff);
@@ -132,12 +132,11 @@ pub(crate) fn show(
     if ui.memory(|memory| memory.has_focus(id)) {
         selection = selection.or_else(|| Selection::load(ui.ctx(), id));
     }
-    let typed = editing.buf().revision() != before.0;
     state.page = placed.view(visible.y_range()).lines;
-    {
-        let moved = typed || before.1.is_some_and(|before| selection.is_some_and(|selection| selection != before));
-        follow(ui, editing, (&placed, visible), state, (selection, moved));
-    }
+
+    let typed = editing.buf().revision() != revision;
+    let moved = typed || (before.is_some() && selection.is_some() && selection != before);
+    follow(ui, editing, (&placed, visible), state, (selection, moved));
 
     paint::paint(ui, editing, (&response, &placed), look, (state, selection));
     report(ui, (&response, &placed), editing, state, selection);
@@ -176,7 +175,7 @@ fn sense(ui: &egui::Ui, id: egui::Id, rect: egui::Rect) -> egui::Response {
     let sense = if drags { egui::Sense::click_and_drag() } else { egui::Sense::click() };
     let mut response = ui.interact(rect, id, sense);
     // `Space` and `Enter` are typed, they click nothing.
-    response.flags -= egui::response::Flags::FAKE_PRIMARY_CLICKED;
+    response.flags.remove(egui::response::Flags::FAKE_PRIMARY_CLICKED);
     response
 }
 

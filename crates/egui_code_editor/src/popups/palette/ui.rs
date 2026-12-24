@@ -76,7 +76,7 @@ fn rows<'a>(query: &str, input: &PaletteInput<'a, '_>) -> Vec<Row<'a>> {
             .collect(),
         Mode::Line => line_of(rest, input.buf)
             .map(|line| Row {
-                label: std::borrow::Cow::Owned(format!("{} {}", input.labels.go_to_line, line + 1)),
+                label: std::borrow::Cow::Owned(format!("{} {}", input.labels.go_to_line, line.saturating_add(1))),
                 shortcut: "",
                 configurable: false,
                 picked: Picked::Jump { line, column: 0 },
@@ -86,7 +86,7 @@ fn rows<'a>(query: &str, input: &PaletteInput<'a, '_>) -> Vec<Row<'a>> {
         Mode::Find => find_lines(input.buf, rest)
             .into_iter()
             .map(|(line, column, text)| Row {
-                label: std::borrow::Cow::Owned(format!("{}: {}", line + 1, text.trim())),
+                label: std::borrow::Cow::Owned(format!("{}: {}", line.saturating_add(1), text.trim())),
                 shortcut: "",
                 configurable: false,
                 picked: Picked::Jump { line, column },

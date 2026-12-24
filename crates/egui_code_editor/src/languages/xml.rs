@@ -36,7 +36,9 @@ impl Language for Xml {
 
         while let Some(rest) = line.get(i..).filter(|rest| !rest.is_empty()) {
             if let Some(comment) = rest.strip_prefix("<!--") {
-                let end = comment.find("-->").map_or(line.len(), |at| i + "<!--".len() + at + "-->".len());
+                let end = comment.find("-->").map_or(line.len(), |at| {
+                    i.saturating_add("<!--".len()).saturating_add(at).saturating_add("-->".len())
+                });
                 out.push((i..end, palette.comment));
                 i = end;
             } else if rest.starts_with('<') {
@@ -56,9 +58,9 @@ impl Language for Xml {
 ///
 /// e.g. `語 #1`: `4..6` -> `2..4`
 fn to_columns(line: &str, found: &mut [(Range<usize>, Color32)]) {
-    let (mut byte, mut column) = (0, 0);
+    let (mut byte, mut column) = (0, 0_usize);
     let mut column_at = |to: usize| {
-        column += line[byte..to].chars().count();
+        column = column.saturating_add(line[byte..to].chars().count());
         byte = to;
         column
     };
@@ -104,9 +106,9 @@ impl Palette {
 /// Returns the byte after the tag (or the line end for an unclosed tag).
 fn tag(line: &str, start: usize, p: &Palette, out: &mut Vec<(Range<usize>, Color32)>) -> usize {
     // `<`, `</`, `<?`
-    let mut i = start + 1;
+    let mut i = start.saturating_add(1);
     if line[i..].starts_with(['/', '?']) {
-        i += 1;
+        i = i.saturating_add(1);
     }
     out.push((start..i, p.punct));
 
@@ -117,19 +119,21 @@ fn tag(line: &str, start: usize, p: &Palette, out: &mut Vec<(Range<usize>, Color
     while let Some(c) = line[i..].chars().next() {
         match c {
             '>' => {
-                out.push((i..i + 1, p.punct));
-                return i + 1;
+                out.push((i..i.saturating_add(1), p.punct));
+                return i.saturating_add(1);
             }
             '/' | '?' | '=' => {
-                out.push((i..i + 1, p.punct));
-                i += 1;
+                out.push((i..i.saturating_add(1), p.punct));
+                i = i.saturating_add(1);
             }
             quote @ ('"' | '\'') => {
-                let end = line[i + 1..].find(quote).map_or(line.len(), |at| i + at + 2);
+                let end = line[i.saturating_add(1)..]
+                    .find(quote)
+                    .map_or(line.len(), |at| i.saturating_add(at).saturating_add(2));
                 out.push((i..end, p.string));
                 i = end;
             }
-            c if c.is_whitespace() => i += c.len_utf8(),
+            c if c.is_whitespace() => i = i.saturating_add(c.len_utf8()),
             _ => {
                 let end = scan(line, i, |c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'));
                 out.push((i..end, p.attr));
@@ -146,7 +150,7 @@ fn text_token(line: &str, start: usize, p: &Palette, out: &mut Vec<(Range<usize>
     let end = scan(line, start, |c| !is_sep(c));
     let word = &line[start..end];
     if word.is_empty() {
-        return start + line[start..].chars().next().map_or(1, char::len_utf8);
+        return start.saturating_add(line[start..].chars().next().map_or(1, char::len_utf8));
     }
     if word.starts_with('#') && word.len() > 1 {
         out.push((start..end, p.pointer));
@@ -158,7 +162,7 @@ fn text_token(line: &str, start: usize, p: &Palette, out: &mut Vec<(Range<usize>
 
 /// End of the run of chars from the byte `start` that satisfy `keep`.
 fn scan(line: &str, start: usize, keep: impl Fn(char) -> bool) -> usize {
-    line[start..].find(|c| !keep(c)).map_or(line.len(), |at| start + at)
+    line[start..].find(|c| !keep(c)).map_or(line.len(), |at| start.saturating_add(at))
 }
 
 #[cfg(test)]

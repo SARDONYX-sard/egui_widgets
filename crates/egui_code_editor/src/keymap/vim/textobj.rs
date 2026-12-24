@@ -14,10 +14,11 @@ impl Buffer<'_> {
         let Some(c) = self.char_at(i) else { return self.len()..self.len() };
         let word_class = class(c, big);
         let same = |c: &char| class(*c, big) == word_class && *c != '\n';
-        let start = i - self.before(i).chars().rev().take_while(same).count();
-        let mut end = i + 1 + self.from(i + 1).chars().take_while(same).count();
+        let start = i.saturating_sub(self.before(i).chars().rev().take_while(same).count());
+        let mut end =
+            i.saturating_add(1).saturating_add(self.from(i.saturating_add(1)).chars().take_while(same).count());
         if around {
-            end += self.blanks_at(end);
+            end = end.saturating_add(self.blanks_at(end));
         }
         start..end
     }
@@ -31,21 +32,21 @@ impl Buffer<'_> {
     /// `around` also takes the blank lines after it. Returns a linewise range
     /// (first line start .. last line start).
     pub(super) fn paragraph_object(self, i: usize, around: bool) -> Range<usize> {
-        let last_line = self.line_count() - 1;
+        let last_line = self.line_count().saturating_sub(1);
         let line = self.line_of(i);
         let kind = self.is_blank_line(line);
 
         let mut first = line;
-        while first > 0 && self.is_blank_line(first - 1) == kind {
-            first -= 1;
+        while first > 0 && self.is_blank_line(first.saturating_sub(1)) == kind {
+            first = first.saturating_sub(1);
         }
         let mut last = line;
-        while last < last_line && self.is_blank_line(last + 1) == kind {
-            last += 1;
+        while last < last_line && self.is_blank_line(last.saturating_add(1)) == kind {
+            last = last.saturating_add(1);
         }
         if around {
-            while last < last_line && self.is_blank_line(last + 1) != kind {
-                last += 1;
+            while last < last_line && self.is_blank_line(last.saturating_add(1)) != kind {
+                last = last.saturating_add(1);
             }
         }
         self.nth_line_start(first)..self.nth_line_start(last)
@@ -56,11 +57,16 @@ impl Buffer<'_> {
         let start = self.line_start(i);
         let line = self.line(self.line_of(i));
         // Quotes pair up left to right: 1st-2nd, 3rd-4th, ...
-        let quotes = line.chars().enumerate().filter(|(_, c)| *c == quote).map(|(column, _)| start + column);
+        let quotes =
+            line.chars().enumerate().filter(|(_, c)| *c == quote).map(|(column, _)| start.saturating_add(column));
         let quotes: Vec<usize> = quotes.collect();
         let &[open, close] = quotes.as_chunks::<2>().0.iter().find(|[_, close]| i <= *close)?;
 
-        Some(if around { open..close + 1 + self.blanks_at(close + 1) } else { open + 1..close })
+        Some(if around {
+            open..close.saturating_add(1).saturating_add(self.blanks_at(close.saturating_add(1)))
+        } else {
+            open.saturating_add(1)..close
+        })
     }
 
     /// `i(` / `a(` (and `[`, `{`, `<`): the innermost pair around `i`, across lines.
@@ -68,10 +74,12 @@ impl Buffer<'_> {
         let open_at = self.enclosing_open(i, open, close)?;
         let close_at = self.matching_close(open_at, open, close)?;
         if around {
-            return Some(open_at..close_at + 1);
+            return Some(open_at..close_at.saturating_add(1));
         }
         // A block on its own lines: `{\n  body\n}` -> inner is just the body lines.
-        let start = open_at + 1 + usize::from(self.char_at(open_at + 1) == Some('\n'));
+        let start = open_at
+            .saturating_add(1)
+            .saturating_add(usize::from(self.char_at(open_at.saturating_add(1)) == Some('\n')));
         let close_line_start = self.line_start(close_at);
         let only_indented = self.slice(close_line_start..close_at).chars().all(char::is_whitespace);
         let end = if close_line_start > start && only_indented { close_line_start } else { close_at };
@@ -86,15 +94,15 @@ impl Buffer<'_> {
         }
         let mut depth = 0_usize;
         // On a `close`, start inside its pair.
-        let from = if at_cursor == Some(close) { i } else { i + 1 };
+        let from = if at_cursor == Some(close) { i } else { i.saturating_add(1) };
         for (j, c) in self.back_from(from.min(self.len())) {
             if c == close && j != i {
-                depth += 1;
+                depth = depth.saturating_add(1);
             } else if c == open {
                 if depth == 0 {
                     return Some(j);
                 }
-                depth -= 1;
+                depth = depth.saturating_sub(1);
             }
         }
         None
@@ -102,7 +110,7 @@ impl Buffer<'_> {
 
     /// The `close` matching the `open` at `open_at`.
     pub(super) fn matching_close(self, open_at: usize, open: char, close: char) -> Option<usize> {
-        partner(self.after(open_at + 1), (open, close))
+        partner(self.after(open_at.saturating_add(1)), (open, close))
     }
 
     /// Is line `line` blank (or empty)?
@@ -117,12 +125,12 @@ pub(super) fn partner(chars: impl Iterator<Item = (usize, char)>, (same, partner
     let mut depth = 0_usize;
     for (at, c) in chars {
         if c == same {
-            depth += 1;
+            depth = depth.saturating_add(1);
         } else if c == partner {
             if depth == 0 {
                 return Some(at);
             }
-            depth -= 1;
+            depth = depth.saturating_sub(1);
         }
     }
     None

@@ -106,7 +106,7 @@ impl Open {
     }
 
     /// `Tab` (`forward`) / `Shift+Tab`.
-    pub(crate) const fn step_link(&mut self, forward: bool) {
+    pub(crate) fn step_link(&mut self, forward: bool) {
         self.link = next_link(self.link, self.links, forward);
         self.follow_link = true;
     }
@@ -121,15 +121,15 @@ impl Open {
 /// backward.
 ///
 /// e.g., of 3 links: `None` -> `Some(0)`, `Some(2)` -> `Some(0)`; backward, `Some(0)` -> `Some(2)`
-pub(crate) const fn next_link(current: Option<usize>, links: usize, forward: bool) -> Option<usize> {
+pub(crate) fn next_link(current: Option<usize>, links: usize, forward: bool) -> Option<usize> {
     if links == 0 {
         return None;
     }
     Some(match (current, forward) {
         (None, true) => 0,
-        (None, false) => links - 1,
-        (Some(at), true) => (at + 1) % links,
-        (Some(at), false) => (at + links - 1) % links,
+        (None, false) => links.saturating_sub(1),
+        (Some(at), true) => Some(at.saturating_add(1)).filter(|next| *next < links).unwrap_or(0),
+        (Some(at), false) => at.checked_sub(1).unwrap_or_else(|| links.saturating_sub(1)),
     })
 }
 

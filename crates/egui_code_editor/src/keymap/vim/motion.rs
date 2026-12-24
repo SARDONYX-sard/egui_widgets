@@ -50,21 +50,24 @@ impl VimState {
         };
         // `count` lines down/up -> first non-blank (`+`, `-`, `_`, `j`/`k` keep the column instead).
         let line_first_non_blank = |line: usize| buf.first_non_blank(buf.nth_line_start(line));
-        let last_line = buf.line_count() - 1;
+        let last_line = buf.line_count().saturating_sub(1);
 
         Some(match motion {
             Motion::Left => (cur.saturating_sub(count).max(buf.line_start(cur)), Kind::Exclusive),
             Motion::Right => {
                 let limit = if for_operator { line_end } else { buf.line_last_char(cur) };
-                ((cur + count).min(limit), Kind::Exclusive)
+                (cur.saturating_add(count).min(limit), Kind::Exclusive)
             }
             Motion::Down | Motion::Up => {
-                let col = *self.desired_col.get_or_insert_with(|| cur - buf.line_start(cur));
+                let col = *self.desired_col.get_or_insert_with(|| cur.saturating_sub(buf.line_start(cur)));
                 let line = buf.line_of(cur);
-                let line =
-                    if motion == Motion::Down { (line + count).min(last_line) } else { line.saturating_sub(count) };
+                let line = if motion == Motion::Down {
+                    line.saturating_add(count).min(last_line)
+                } else {
+                    line.saturating_sub(count)
+                };
                 let start = buf.nth_line_start(line);
-                ((start + col).min(buf.line_last_char(start)), Kind::Linewise)
+                (start.saturating_add(col).min(buf.line_last_char(start)), Kind::Linewise)
             }
             Motion::WordForward { big } => {
                 let mut i = repeat(cur, &|i| buf.next_word_start(i, big));
@@ -81,21 +84,24 @@ impl VimState {
             Motion::FirstNonBlank => (buf.first_non_blank(cur), Kind::Exclusive),
             Motion::LineEnd => {
                 // `3$` = end of the line 2 below.
-                let line = (buf.line_of(cur) + count - 1).min(last_line);
+                let line = buf.line_of(cur).saturating_add(count).saturating_sub(1).min(last_line);
                 (buf.line_last_char(buf.nth_line_start(line)), Kind::Inclusive)
             }
             Motion::Column => {
                 let start = buf.line_start(cur);
-                ((start + count - 1).min(buf.line_last_char(start)), Kind::Exclusive)
+                (start.saturating_add(count).saturating_sub(1).min(buf.line_last_char(start)), Kind::Exclusive)
             }
-            Motion::NextLineStart => (line_first_non_blank((buf.line_of(cur) + count).min(last_line)), Kind::Linewise),
+            Motion::NextLineStart => {
+                (line_first_non_blank(buf.line_of(cur).saturating_add(count).min(last_line)), Kind::Linewise)
+            }
             Motion::PrevLineStart => (line_first_non_blank(buf.line_of(cur).saturating_sub(count)), Kind::Linewise),
-            Motion::CurrentLineStart => {
-                (line_first_non_blank((buf.line_of(cur) + count - 1).min(last_line)), Kind::Linewise)
-            }
+            Motion::CurrentLineStart => (
+                line_first_non_blank(buf.line_of(cur).saturating_add(count).saturating_sub(1).min(last_line)),
+                Kind::Linewise,
+            ),
             Motion::FileStart | Motion::FileEnd => {
                 let line = if explicit_count {
-                    count - 1
+                    count.saturating_sub(1)
                 } else if motion == Motion::FileStart {
                     0
                 } else {
@@ -125,11 +131,11 @@ impl VimState {
             }
             Motion::ScreenTop | Motion::ScreenMiddle | Motion::ScreenBottom => {
                 let View { first_line, lines } = self.view;
-                let last_visible = (first_line + lines.max(1) - 1).min(last_line);
+                let last_visible = first_line.saturating_add(lines.max(1)).saturating_sub(1).min(last_line);
                 let line = match motion {
-                    Motion::ScreenTop => (first_line + count - 1).min(last_visible),
-                    Motion::ScreenBottom => last_visible.saturating_sub(count - 1).max(first_line),
-                    _ => first_line + (last_visible - first_line) / 2,
+                    Motion::ScreenTop => first_line.saturating_add(count).saturating_sub(1).min(last_visible),
+                    Motion::ScreenBottom => last_visible.saturating_sub(count.saturating_sub(1)).max(first_line),
+                    _ => first_line.saturating_add(last_visible.saturating_sub(first_line) / 2),
                 };
                 (line_first_non_blank(line), Kind::Linewise)
             }
@@ -138,13 +144,13 @@ impl VimState {
                 let step = if matches!(motion, Motion::HalfPage { .. }) {
                     if explicit_count { count } else { lines / 2 }
                 } else {
-                    count * (lines - 2).max(1)
+                    count.saturating_mul(lines.saturating_sub(2).max(1))
                 };
                 let line = buf.line_of(cur);
-                let line = if down { (line + step).min(last_line) } else { line.saturating_sub(step) };
+                let line = if down { line.saturating_add(step).min(last_line) } else { line.saturating_sub(step) };
                 // The view scrolls with the cursor, like Vim.
                 let step_i32 = i32::try_from(step).unwrap_or(i32::MAX);
-                self.scroll = Some(Scroll::Lines(if down { step_i32 } else { -step_i32 }));
+                self.scroll = Some(Scroll::Lines(if down { step_i32 } else { step_i32.saturating_neg() }));
                 (line_first_non_blank(line), Kind::Linewise)
             }
             Motion::SearchNext { reverse } => (self.search_target(!reverse, count, buf)?, Kind::Exclusive),
@@ -154,24 +160,24 @@ impl VimState {
 
 /// `}` (`forward`) / `{`: the next / previous blank line after (before) a non-blank one.
 fn paragraph_boundary(buf: Buffer<'_>, i: usize, forward: bool) -> usize {
-    let last_line = buf.line_count() - 1;
+    let last_line = buf.line_count().saturating_sub(1);
     let blank = |line: usize| buf.is_blank_line(line);
     let mut line = buf.line_of(i);
     if forward {
         // Skip blank lines, then the paragraph.
         while line < last_line && blank(line) {
-            line += 1;
+            line = line.saturating_add(1);
         }
         while line < last_line && !blank(line) {
-            line += 1;
+            line = line.saturating_add(1);
         }
         if line == last_line && !blank(line) { buf.len() } else { buf.nth_line_start(line) }
     } else {
         while line > 0 && blank(line) {
-            line -= 1;
+            line = line.saturating_sub(1);
         }
         while line > 0 && !blank(line) {
-            line -= 1;
+            line = line.saturating_sub(1);
         }
         buf.nth_line_start(line)
     }
@@ -198,7 +204,10 @@ fn match_pair(buf: Buffer<'_>, i: usize, comment: Option<crate::Comment>) -> Opt
     let chars = buf.text.bytes().map(char::from);
     let found = PAIRS.iter().find_map(|&(open, close)| {
         if bracket == open {
-            partner(chars.clone().enumerate().skip(at + 1).filter(is_bracket).filter(counts), (open, close))
+            partner(
+                chars.clone().enumerate().skip(at.saturating_add(1)).filter(is_bracket).filter(counts),
+                (open, close),
+            )
         } else if bracket == close {
             partner(chars.clone().enumerate().take(at).rev().filter(is_bracket).filter(counts), (close, open))
         } else {
@@ -230,12 +239,14 @@ fn places(text: &str, comment: Option<crate::Comment>) -> Vec<Range<usize>> {
         let end = if bytes[i] == b'"' {
             string_end(bytes, i)
         } else if is_at(i, line) {
-            text[i..].find('\n').map_or(text.len(), |length| i + length)
+            text[i..].find('\n').map_or(text.len(), |length| i.saturating_add(length))
         } else if is_at(i, open) {
-            let inside = i + open.len();
-            text[inside..].find(close).map_or(text.len(), |length| inside + length + close.len())
+            let inside = i.saturating_add(open.len());
+            text[inside..]
+                .find(close)
+                .map_or(text.len(), |length| inside.saturating_add(length).saturating_add(close.len()))
         } else {
-            i += 1;
+            i = i.saturating_add(1);
             continue;
         };
         places.push(i..end);
@@ -247,11 +258,11 @@ fn places(text: &str, comment: Option<crate::Comment>) -> Vec<Range<usize>> {
 /// The end of the string whose `"` is at `start`: after its closing quote (an escaped one does not
 /// close it), or the line's end.
 fn string_end(text: &[u8], start: usize) -> usize {
-    let mut i = start + 1;
+    let mut i = start.saturating_add(1);
     while i < text.len() && !matches!(text[i], b'"' | b'\n') {
-        i += if text[i] == b'\\' { 2 } else { 1 };
+        i = i.saturating_add(if text[i] == b'\\' { 2 } else { 1 });
     }
-    (i + 1).min(text.len())
+    i.saturating_add(1).min(text.len())
 }
 
 /// Which of `places` the byte `at` is in; `None`: the code.
@@ -270,14 +281,17 @@ fn find_char(buf: Buffer<'_>, cur: usize, find: Find, count: usize, repeating: b
         // `t,` then `;`: skip the char right next to the cursor, or it would never move.
         let skip = usize::from(till && (repeating || n > 0));
         at = if forward {
-            buf.after(at + 1 + skip).take_while(|(j, _)| *j < end).find(|(_, c)| *c == ch)?.0
+            buf.after(at.saturating_add(1).saturating_add(skip))
+                .take_while(|(j, _)| *j < end)
+                .find(|(_, c)| *c == ch)?
+                .0
         } else {
             buf.back_from(at.saturating_sub(skip)).take_while(|(j, _)| *j >= start).find(|(_, c)| *c == ch)?.0
         };
     }
     let at = match (till, forward) {
-        (true, true) => at - 1,
-        (true, false) => at + 1,
+        (true, true) => at.saturating_sub(1),
+        (true, false) => at.saturating_add(1),
         (false, _) => at,
     };
     Some((at, if forward { Kind::Inclusive } else { Kind::Exclusive }))

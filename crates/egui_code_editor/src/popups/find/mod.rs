@@ -146,13 +146,14 @@ impl FindBar {
         if goto {
             self.open_go_to_line(ui.ctx(), id);
         }
-        if word && let Some(at) = selection.as_ref().map(|r| r.start) {
-            if let Some(word) = word_at(buf, at) {
-                word.clone_into(&mut self.query);
-                self.open_as(Kind::Find, selection.as_ref());
-                self.focus_field = false; // keep typing in the editor
-                self.jump(ui.ctx(), id, buf, true);
-            }
+        if word
+            && let Some(at) = selection.as_ref().map(|r| r.start)
+            && let Some(word) = word_at(buf, at)
+        {
+            word.clone_into(&mut self.query);
+            self.open_as(Kind::Find, selection.as_ref());
+            self.focus_field = false; // keep typing in the editor
+            self.jump(ui.ctx(), id, buf, true);
         }
         if next || prev {
             self.jump(ui.ctx(), id, buf, next);

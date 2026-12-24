@@ -44,7 +44,7 @@ impl VimState {
                 self.cursor = exec.buf().first_non_blank(exec.buf().nth_line_start(first));
             }
             Operator::Lower | Operator::Upper | Operator::ToggleCase => {
-                let mut changed = String::with_capacity(end - start);
+                let mut changed = String::with_capacity(end.saturating_sub(start));
                 change_case(buf.slice(start..end), op, &mut changed);
                 exec.edit(start..end, &changed);
                 self.cursor = start;
@@ -123,7 +123,7 @@ impl VimState {
             if after {
                 let at = exec.buf().line_end(cur);
                 exec.edit(at..at, &format!("\n{lines}"));
-                self.cursor = exec.buf().first_non_blank(at + 1);
+                self.cursor = exec.buf().first_non_blank(at.saturating_add(1));
             } else {
                 let at = exec.buf().line_start(cur);
                 exec.edit(at..at, &format!("{lines}\n"));
@@ -132,9 +132,9 @@ impl VimState {
         } else {
             let text = register.text.repeat(count);
             let line_empty = exec.buf().line_start(cur) == exec.buf().line_end(cur);
-            let at = if after && !line_empty { cur + 1 } else { cur };
+            let at = if after && !line_empty { cur.saturating_add(1) } else { cur };
             exec.edit(at..at, &text);
-            self.cursor = at + text.chars().count().saturating_sub(1);
+            self.cursor = at.saturating_add(text.chars().count().saturating_sub(1));
         }
     }
 
@@ -143,14 +143,14 @@ impl VimState {
     pub(super) fn join_lines(&mut self, count: usize, spaces: bool, exec: &mut Exec<'_, '_>) {
         let buf = exec.buf();
         let first = buf.line_of(self.cursor);
-        let last = (first + count.max(2) - 1).min(buf.line_count() - 1);
+        let last = first.saturating_add(count.max(2)).saturating_sub(1).min(buf.line_count().saturating_sub(1));
         if first == last {
             return;
         }
 
         let mut joined = buf.line(first).to_owned();
         let mut joined_at = 0;
-        for line in first + 1..=last {
+        for line in first.saturating_add(1)..=last {
             joined_at = joined.len();
             // `J` drops the line's indentation, and puts one space (unless a side is empty).
             let line = buf.line(line);
@@ -163,7 +163,7 @@ impl VimState {
 
         let start = buf.line_chars(first).start;
         let range = start..buf.line_chars(last).end;
-        self.cursor = start + joined[..joined_at].chars().count();
+        self.cursor = start.saturating_add(joined[..joined_at].chars().count());
         exec.edit(range, &joined);
     }
 
@@ -179,10 +179,10 @@ impl VimState {
             rest.find(|(_, c)| c.is_ascii_digit())
         };
         let Some((digit, _)) = digit else { return };
-        let end = digit + buf.from(digit).chars().take_while(char::is_ascii_digit).count();
-        let mut start = digit - buf.before(digit).chars().rev().take_while(char::is_ascii_digit).count();
+        let end = digit.saturating_add(buf.from(digit).chars().take_while(char::is_ascii_digit).count());
+        let mut start = digit.saturating_sub(buf.before(digit).chars().rev().take_while(char::is_ascii_digit).count());
         if buf.before(start).ends_with('-') {
-            start -= 1;
+            start = start.saturating_sub(1);
         }
 
         let Ok(value) = buf.slice(start..end).parse::<i64>() else { return };
@@ -190,7 +190,7 @@ impl VimState {
         let value = if up { value.saturating_add(delta) } else { value.saturating_sub(delta) };
         let text = value.to_string();
         exec.edit(start..end, &text);
-        self.cursor = start + text.chars().count() - 1;
+        self.cursor = start.saturating_add(text.chars().count()).saturating_sub(1);
     }
 
     // ── Visual mode ──────────────────────────────────────────────────────────
@@ -199,7 +199,7 @@ impl VimState {
     /// it is linewise.
     fn visual_range(&self, buf: Buffer<'_>) -> (Range<usize>, bool) {
         let (lo, hi) = (self.anchor.min(self.cursor), self.anchor.max(self.cursor));
-        if self.mode == Mode::VisualLine { (lo..hi, true) } else { (lo..(hi + 1).min(buf.len()), false) }
+        if self.mode == Mode::VisualLine { (lo..hi, true) } else { (lo..hi.saturating_add(1).min(buf.len()), false) }
     }
 
     /// Visual-mode keys that act on the selection right away. Returns `false` if `key` is not
@@ -251,7 +251,7 @@ impl VimState {
                 self.operate(Operator::Change, lo..hi, true, exec);
             }
             'J' => {
-                let lines = exec.buf().line_of(hi) - exec.buf().line_of(lo) + 1;
+                let lines = exec.buf().line_of(hi).saturating_sub(exec.buf().line_of(lo)).saturating_add(1);
                 self.cursor = lo;
                 self.mode = Mode::Normal;
                 self.join_lines(lines, true, exec);
@@ -284,7 +284,7 @@ impl VimState {
 /// Lines `start..end` plus one line break, so deleting them removes the lines entirely.
 /// On the last line the break *before* it is taken instead.
 const fn with_line_break(buf: Buffer<'_>, start: usize, end: usize) -> Range<usize> {
-    if end < buf.len() { start..end + 1 } else { start.saturating_sub(1)..end }
+    if end < buf.len() { start..end.saturating_add(1) } else { start.saturating_sub(1)..end }
 }
 
 /// Puts `text` with `gu` (lower), `gU` (upper) or `g~` (toggle) at the end of `out`.

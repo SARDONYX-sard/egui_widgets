@@ -50,7 +50,7 @@ impl Press {
     /// Counts a press at `pos`: a double click selects a word on its second press.
     fn counted(&mut self, ui: &egui::Ui, pos: Pos2) -> Unit {
         let now = ui.input(|input| input.time);
-        let options = ui.ctx().options(|options| options.input_options.clone());
+        let options = ui.ctx().options(|options| options.input_options);
         let goes_on = self.at.is_some_and(|(at, from)| {
             now - at < options.max_double_click_delay && from.distance(pos) < options.max_click_dist
         });
@@ -112,7 +112,7 @@ pub(super) fn handle(
     }
     if response.hovered() && secondary {
         take_keyboard(ui, id);
-        return Some(current.filter(|current| current.covers(at)).unwrap_or(Selection::one(at)));
+        return Some(current.filter(|current| current.covers(at)).unwrap_or_else(|| Selection::one(at)));
     }
     if primary_down {
         return state.press.drag.map(|drag| extend(drag, buf, at));

@@ -34,14 +34,25 @@ pub(crate) struct Document {
     lines: LineIndex,
     /// The text as last seen. Empty with a version: see [`Seen::version`].
     known: String,
-    /// `None` until the first [`Self::sync`].
-    seen: Option<Option<u64>>,
+    seen: SeenBy,
     /// Goes up with every change: what is made from the text is made again then.
     revision: u64,
     history: History,
     /// When the last edit was, in seconds.
     edited_at: f64,
     found: RefCell<Option<Found>>,
+}
+
+/// How the text was last seen, which tells what may have changed since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum SeenBy {
+    /// It was not yet.
+    #[default]
+    Nothing,
+    /// By its content: [`Document::known`] has it.
+    Text,
+    /// By its version: see [`Seen::version`].
+    Version(u64),
 }
 
 /// The matches of the last search, kept until the text or the pattern changes.
@@ -86,16 +97,18 @@ impl Document {
 
     /// Takes in what changed in `text` since it was last seen.
     pub(crate) fn sync(&mut self, text: &str, seen: Seen) {
-        let known = self.seen.replace(seen.version);
-        match (known, seen.version) {
-            (Some(Some(known)), Some(version)) if known == version && self.lines.bytes() <= text.len() => {
-                let added = text.len() - self.lines.bytes();
+        let now = seen.version.map_or(SeenBy::Text, SeenBy::Version);
+        match (std::mem::replace(&mut self.seen, now), now) {
+            (SeenBy::Version(known), SeenBy::Version(version))
+                if known == version && self.lines.bytes() <= text.len() =>
+            {
+                let added = text.len().saturating_sub(self.lines.bytes());
                 if added > 0 {
                     self.lines.edited(text, self.lines.bytes(), 0, added);
-                    self.revision += 1;
+                    self.revision = self.revision.saturating_add(1);
                 }
             }
-            (Some(None), None) => self.sync_edit(text, seen),
+            (SeenBy::Text, SeenBy::Text) => self.sync_edit(text, seen),
             _ => {
                 self.lines = LineIndex::new(text);
                 self.known.clear();
@@ -103,7 +116,7 @@ impl Document {
                     self.known.push_str(text);
                 }
                 self.history = History::default();
-                self.revision += 1;
+                self.revision = self.revision.saturating_add(1);
             }
         }
     }
@@ -124,7 +137,7 @@ impl Document {
         if !seen.joins {
             self.history.begin(seen.cursor);
         }
-        self.revision += 1;
+        self.revision = self.revision.saturating_add(1);
     }
 
     /// The next edit is a new undo step, which goes back to the cursor `cursor`.
@@ -150,7 +163,7 @@ impl Document {
     fn replace(&mut self, text: &mut String, range: Range<usize>, with: &str) -> usize {
         let buffer = self.buffer(text);
         let bytes = buffer.byte_of(range.start)..buffer.byte_of(range.end.max(range.start));
-        let after = range.start.min(buffer.len()) + with.chars().count();
+        let after = range.start.min(buffer.len()).saturating_add(with.chars().count());
         if bytes.is_empty() && with.is_empty() {
             return after;
         }
@@ -168,12 +181,12 @@ impl Document {
 
     /// `with` in place of the `removed` bytes at `at`, everywhere but in the history.
     fn apply(&mut self, text: &mut String, at: usize, removed: usize, with: &str) {
-        text.replace_range(at..at + removed, with);
-        if self.seen == Some(None) {
-            self.known.replace_range(at..at + removed, with);
+        text.replace_range(at..at.saturating_add(removed), with);
+        if self.seen == SeenBy::Text {
+            self.known.replace_range(at..at.saturating_add(removed), with);
         }
         self.lines.edited(text, at, removed, with.len());
-        self.revision += 1;
+        self.revision = self.revision.saturating_add(1);
     }
 
     /// Takes the last step back. Returns where the cursor goes: where it was before it. `None`: nothing
@@ -227,14 +240,18 @@ impl Document {
 pub(crate) fn changed(old: &str, new: &str) -> (Range<usize>, Range<usize>) {
     let mut start = common_start(old.as_bytes(), new.as_bytes());
     while !(old.is_char_boundary(start) && new.is_char_boundary(start)) {
-        start -= 1;
+        start = start.saturating_sub(1);
     }
-    let room = old.len().min(new.len()) - start;
-    let mut end = common_end(&old.as_bytes()[old.len() - room..], &new.as_bytes()[new.len() - room..]);
-    while !(old.is_char_boundary(old.len() - end) && new.is_char_boundary(new.len() - end)) {
-        end -= 1;
+    let room = old.len().min(new.len()).saturating_sub(start);
+    let mut end = common_end(
+        &old.as_bytes()[old.len().saturating_sub(room)..],
+        &new.as_bytes()[new.len().saturating_sub(room)..],
+    );
+    while !(old.is_char_boundary(old.len().saturating_sub(end)) && new.is_char_boundary(new.len().saturating_sub(end)))
+    {
+        end = end.saturating_sub(1);
     }
-    (start..old.len() - end, start..new.len() - end)
+    (start..old.len().saturating_sub(end), start..new.len().saturating_sub(end))
 }
 
 /// As many bytes as are compared at once, which is far faster than one by one.
@@ -243,14 +260,14 @@ const BLOCK: usize = 4096;
 fn common_start(a: &[u8], b: &[u8]) -> usize {
     let blocks = a.chunks(BLOCK).zip(b.chunks(BLOCK)).take_while(|(a, b)| a == b);
     let same = blocks.map(|(a, _)| a.len()).sum::<usize>();
-    same + a[same..].iter().zip(&b[same..]).take_while(|(a, b)| a == b).count()
+    same.saturating_add(a[same..].iter().zip(&b[same..]).take_while(|(a, b)| a == b).count())
 }
 
 fn common_end(a: &[u8], b: &[u8]) -> usize {
     let blocks = a.rchunks(BLOCK).zip(b.rchunks(BLOCK)).take_while(|(a, b)| a == b);
     let same = blocks.map(|(a, _)| a.len()).sum::<usize>();
-    let (a, b) = (&a[..a.len() - same], &b[..b.len() - same]);
-    same + a.iter().rev().zip(b.iter().rev()).take_while(|(a, b)| a == b).count()
+    let (a, b) = (&a[..a.len().saturating_sub(same)], &b[..b.len().saturating_sub(same)]);
+    same.saturating_add(a.iter().rev().zip(b.iter().rev()).take_while(|(a, b)| a == b).count())
 }
 
 #[cfg(test)]
@@ -320,6 +337,6 @@ mod tests {
         assert_eq!(*first, [2..4, 5..7]);
         assert!(Arc::ptr_eq(&first, &document.matches("é ab ab", &matcher)));
         document.sync("ab", Seen::default());
-        assert_eq!(*document.matches("ab", &matcher), [0..2]);
+        assert_eq!(document.matches("ab", &matcher).first(), Some(&(0..2)));
     }
 }

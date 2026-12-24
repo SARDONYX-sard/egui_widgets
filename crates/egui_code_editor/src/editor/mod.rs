@@ -428,8 +428,7 @@ impl<'a> CodeEditor<'a> {
             .and_then(|diff| overlays::inline_diff(ui, (editing.buf(), &placed), diff, (id, labels.revert_change)));
         draw_text_background(ui, &placed, cursor_line, whitespace);
         {
-            let numbers = gutter_left + notes_width..gutter_left + gutter;
-            let numbers = Some(numbers).filter(|_| gutter > 0.0);
+            let numbers = (gutter > 0.0).then_some(gutter_left + notes_width..gutter_left + gutter);
             draw_line_decorations(ui, (state, keymap), (editing.buf(), &placed), numbers, cursor_line);
         }
         overlays::annotations(ui, &placed, gutter_left..gutter_left + notes_width, annotations);

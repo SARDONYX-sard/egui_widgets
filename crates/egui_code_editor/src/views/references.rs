@@ -154,8 +154,10 @@ impl From<References<'_>> for ReferenceList {
         let mut groups: Vec<Group> = Vec::new();
         for (index, row) in rows.iter().enumerate() {
             match groups.last_mut() {
-                Some(group) if rows[group.rows.start].document == row.document => group.rows.end = index + 1,
-                _ => groups.push(Group { rows: index..index + 1, open: groups.is_empty() }),
+                Some(group) if rows[group.rows.start].document == row.document => {
+                    group.rows.end = index.saturating_add(1);
+                }
+                _ => groups.push(Group { rows: index..index.saturating_add(1), open: groups.is_empty() }),
             }
         }
 
@@ -207,9 +209,9 @@ impl ReferenceList {
         }
         let next = match (self.current, forward) {
             (None, true) => 0,
-            (None, false) => count - 1,
-            (Some(at), true) => (at + 1) % count,
-            (Some(at), false) => (at + count - 1) % count,
+            (None, false) => count.saturating_sub(1),
+            (Some(at), true) => Some(at.saturating_add(1)).filter(|next| *next < count).unwrap_or(0),
+            (Some(at), false) => at.checked_sub(1).unwrap_or_else(|| count.saturating_sub(1)),
         };
         let group = self.group_of(next);
         self.groups[group].open = true;
@@ -256,7 +258,7 @@ impl ReferenceList {
     fn move_cursor(&mut self, forward: bool) {
         let items: Vec<Item> = self.items().collect();
         let at = self.cursor.and_then(|cursor| items.iter().position(|&item| item == cursor)).unwrap_or_default();
-        let next = if forward { (at + 1).min(items.len().saturating_sub(1)) } else { at.saturating_sub(1) };
+        let next = if forward { at.saturating_add(1).min(items.len().saturating_sub(1)) } else { at.saturating_sub(1) };
         if let Some(&item) = items.get(next) {
             self.put_cursor(item);
         }
@@ -548,7 +550,7 @@ impl ReferenceList {
 /// `    12  <hkparam name="id">#0106</hkparam>`, on the cursor or not. People count lines from 1.
 fn reference_line(ui: &mut egui::Ui, row: &Row, on_cursor: bool) -> egui::Response {
     let snippet = row.snippet.as_deref().unwrap_or_default();
-    let text = egui::RichText::new(format!("    {:>4}  {snippet}", row.line + 1)).monospace();
+    let text = egui::RichText::new(format!("    {:>4}  {snippet}", row.line.saturating_add(1))).monospace();
     list_line(ui, text, on_cursor)
 }
 

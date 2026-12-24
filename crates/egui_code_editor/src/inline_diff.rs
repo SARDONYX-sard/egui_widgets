@@ -77,7 +77,7 @@ impl InlineDiff {
     pub fn position(&self, cursor_line: usize) -> Option<(usize, usize)> {
         let count = self.hunks.len();
         let at = self.hunks.iter().position(|hunk| cursor_line <= hunk.last_line());
-        (count > 0).then(|| (at.unwrap_or(count - 1), count))
+        (count > 0).then(|| (at.unwrap_or_else(|| count.saturating_sub(1)), count))
     }
 
     /// `new` with change `index` of [`Self::between`] (of `old`, `new`) put back as in `old`: the `↶`.
@@ -139,9 +139,9 @@ impl CharChange {
     pub fn between(old: &str, new: &str) -> Self {
         let (old_len, new_len) = (old.chars().count(), new.chars().count());
         let start = old.chars().zip(new.chars()).take_while(|(a, b)| a == b).count();
-        let room = old_len.min(new_len) - start;
+        let room = old_len.min(new_len).saturating_sub(start);
         let end = old.chars().rev().zip(new.chars().rev()).take(room).take_while(|(a, b)| a == b).count();
-        Self { old: start..old_len - end, new: start..new_len - end }
+        Self { old: start..old_len.saturating_sub(end), new: start..new_len.saturating_sub(end) }
     }
 }
 

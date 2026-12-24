@@ -44,7 +44,7 @@ impl<'e, 't> Exec<'e, 't> {
 
     /// Replaces the chars `range` by `with`, as a part of the command's undo step.
     pub(super) fn edit(&mut self, range: Range<usize>, with: &str) {
-        self.edits += 1;
+        self.edits = self.edits.saturating_add(1);
         self.refused |= self.editing.is_read_only();
         self.editing.replace(range, with);
     }
@@ -108,7 +108,8 @@ impl VimState {
         let force_lines = matches!(op, Operator::Indent | Operator::Outdent);
         Some(match target {
             Target::Line => {
-                let last_line = (buf.line_of(cur) + count - 1).min(buf.line_count() - 1);
+                let last_line =
+                    buf.line_of(cur).saturating_add(count).saturating_sub(1).min(buf.line_count().saturating_sub(1));
                 (cur..buf.nth_line_start(last_line), true)
             }
             Target::Object { kind, around } => {
@@ -129,7 +130,7 @@ impl VimState {
                 let on_word = buf.char_at(cur).is_some_and(|c| !c.is_whitespace());
                 let (target, kind) = match motion {
                     Motion::WordForward { big } if op == Operator::Change && on_word => {
-                        let mut end = buf.word_object(cur, false, big).end - 1;
+                        let mut end = buf.word_object(cur, false, big).end.saturating_sub(1);
                         for _ in 1..count {
                             end = buf.word_end(end, big);
                         }
@@ -141,7 +142,7 @@ impl VimState {
                 match kind {
                     _ if force_lines => (lo..hi, true),
                     Kind::Exclusive => (lo..hi, false),
-                    Kind::Inclusive => (lo..(hi + 1).min(buf.len()), false),
+                    Kind::Inclusive => (lo..hi.saturating_add(1).min(buf.len()), false),
                     Kind::Linewise => (lo..hi, true),
                 }
             }
@@ -156,7 +157,7 @@ impl VimState {
 
         match simple {
             Simple::DeleteChar => {
-                self.operate(Operator::Delete, cur..(cur + count).min(line_end), false, exec);
+                self.operate(Operator::Delete, cur..cur.saturating_add(count).min(line_end), false, exec);
             }
             Simple::DeleteCharBefore => {
                 let start = cur.saturating_sub(count).max(line_start);
@@ -172,7 +173,7 @@ impl VimState {
             Simple::PasteAfter => self.paste(true, count, exec),
             Simple::PasteBefore => self.paste(false, count, exec),
             Simple::Insert => self.insert_at(cur),
-            Simple::Append => self.insert_at((cur + 1).min(line_end)),
+            Simple::Append => self.insert_at(cur.saturating_add(1).min(line_end)),
             Simple::InsertLineStart => self.insert_at(exec.buf().first_non_blank(cur)),
             Simple::AppendLineEnd => self.insert_at(line_end),
             Simple::InsertAtLastInsert => {
@@ -182,7 +183,7 @@ impl VimState {
             Simple::InsertAtColumnZero => self.insert_at(line_start),
             Simple::OpenBelow => {
                 exec.edit(line_end..line_end, "\n");
-                self.insert_at(line_end + 1);
+                self.insert_at(line_end.saturating_add(1));
             }
             Simple::OpenAbove => {
                 exec.edit(line_start..line_start, "\n");
@@ -190,14 +191,14 @@ impl VimState {
             }
             Simple::JoinLines { spaces } => self.join_lines(count, spaces, exec),
             Simple::ToggleCase => {
-                let end = (cur + count).min(line_end);
+                let end = cur.saturating_add(count).min(line_end);
                 self.operate(Operator::ToggleCase, cur..end, false, exec);
                 self.cursor = exec.buf().clamp_normal(end);
             }
             Simple::Replace(c) => {
-                if cur + count <= line_end {
-                    exec.edit(cur..cur + count, &c.to_string().repeat(count));
-                    self.cursor = cur + count - 1;
+                if cur.saturating_add(count) <= line_end {
+                    exec.edit(cur..cur.saturating_add(count), &c.to_string().repeat(count));
+                    self.cursor = cur.saturating_add(count).saturating_sub(1);
                 }
             }
             Simple::Undo => self.undo_redo(true, exec),
@@ -275,7 +276,7 @@ impl VimState {
             }
             Simple::ScrollLines { down } => {
                 let lines = i32::try_from(count).unwrap_or(i32::MAX);
-                self.scroll = Some(Scroll::Lines(if down { lines } else { -lines }));
+                self.scroll = Some(Scroll::Lines(if down { lines } else { lines.saturating_neg() }));
             }
             Simple::Nop => {}
         }

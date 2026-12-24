@@ -36,20 +36,20 @@ fn tags(line: &str) -> Vec<Tag<'_>> {
     let mut tags = Vec::new();
     let mut rest = 0;
     while let Some(found) = line[rest..].find('<') {
-        let at = rest + found;
-        let after = &line[at + 1..];
+        let at = rest.saturating_add(found);
+        let after = &line[at.saturating_add(1)..];
         if after.starts_with("!--") {
             let Some(end) = after.find("-->") else { break };
-            rest = at + 1 + end + 3;
+            rest = at.saturating_add(1).saturating_add(end).saturating_add(3);
             continue;
         }
         let Some(end) = after.find('>') else { break };
-        rest = at + 1 + end + 1;
+        rest = at.saturating_add(1).saturating_add(end).saturating_add(1);
 
         let inner = &after[..end];
         let (kind, inner) = match inner.strip_prefix('/') {
             Some(inner) => (TagKind::Close, inner),
-            None if inner.ends_with('/') => (TagKind::SelfClosed, &inner[..inner.len() - 1]),
+            None if inner.ends_with('/') => (TagKind::SelfClosed, &inner[..inner.len().saturating_sub(1)]),
             None => (TagKind::Open, inner),
         };
         let name_len = inner.find(char::is_whitespace).unwrap_or(inner.len());
@@ -67,7 +67,7 @@ fn tags(line: &str) -> Vec<Tag<'_>> {
 fn attribute<'a>(attributes: &'a str, key: &str) -> Option<&'a str> {
     let mut rest = attributes;
     while let Some(at) = rest.find(key) {
-        let after = &rest[at + key.len()..];
+        let after = &rest[at.saturating_add(key.len())..];
         let is_whole = at == 0 || rest[..at].ends_with(char::is_whitespace);
         if is_whole && let Some(value) = after.strip_prefix("=\"") {
             return value.split_once('"').map(|(value, _)| value);

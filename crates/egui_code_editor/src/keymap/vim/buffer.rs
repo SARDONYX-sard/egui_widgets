@@ -57,19 +57,19 @@ impl<'t> Buffer<'t> {
     /// Last char of the line (where Normal mode may put the cursor), or the line start if empty.
     pub(super) fn line_last_char(self, i: usize) -> usize {
         let line = self.line_chars(self.line_of(i));
-        if line.is_empty() { line.start } else { line.end - 1 }
+        if line.is_empty() { line.start } else { line.end.saturating_sub(1) }
     }
 
     /// Start index of line `line` (clamped to the last line).
     pub(super) fn nth_line_start(self, line: usize) -> usize {
-        self.line_chars(line.min(self.line_count() - 1)).start
+        self.line_chars(line.min(self.line_count().saturating_sub(1))).start
     }
 
     /// First non-blank char of the line containing `i` (`^`).
     pub(super) fn first_non_blank(self, i: usize) -> usize {
         let line = self.line_of(i);
         let start = self.line_chars(line).start;
-        self.line(line).chars().position(|c| !c.is_whitespace()).map_or(start, |column| start + column)
+        self.line(line).chars().position(|c| !c.is_whitespace()).map_or(start, |column| start.saturating_add(column))
     }
 
     /// Keeps the Normal-mode cursor on a char: never on `\n` or past the end (unless the line is empty).
@@ -81,12 +81,12 @@ impl<'t> Buffer<'t> {
 
     /// The chars from `i` on, with where each is.
     pub(super) fn after(self, i: usize) -> impl Iterator<Item = (usize, char)> + 't {
-        self.from(i).chars().enumerate().map(move |(n, c)| (i + n, c))
+        self.from(i).chars().enumerate().map(move |(n, c)| (i.saturating_add(n), c))
     }
 
     /// The chars before `i`, the nearest first, with where each is.
     pub(super) fn back_from(self, i: usize) -> impl Iterator<Item = (usize, char)> + 't {
-        self.before(i).chars().rev().enumerate().map(move |(n, c)| (i - 1 - n, c))
+        self.before(i).chars().rev().enumerate().map(move |(n, c)| (i.saturating_sub(1).saturating_sub(n), c))
     }
 
     /// How many chars from `i` on are of `class`, in a row.
@@ -106,22 +106,22 @@ impl<'t> Buffer<'t> {
         let Some(c) = self.char_at(i) else { return self.len() };
         let of = class(c, big);
         // The rest of the current word, and the spaces after it.
-        let word_end = if of == Class::Space { i } else { i + self.run_after(i, of, big) };
-        word_end + self.run_after(word_end, Class::Space, big)
+        let word_end = if of == Class::Space { i } else { i.saturating_add(self.run_after(i, of, big)) };
+        word_end.saturating_add(self.run_after(word_end, Class::Space, big))
     }
 
     /// `b` / `B`: start of the previous word.
     pub(super) fn prev_word_start(self, i: usize, big: bool) -> usize {
-        let word_end = i - self.run_before(i, Class::Space, big);
+        let word_end = i.saturating_sub(self.run_before(i, Class::Space, big));
         let Some((_, c)) = self.back_from(word_end).next() else { return 0 };
-        word_end - self.run_before(word_end, class(c, big), big)
+        word_end.saturating_sub(self.run_before(word_end, class(c, big), big))
     }
 
     /// `e` / `E`: end (last char) of the current/next word.
     pub(super) fn word_end(self, i: usize, big: bool) -> usize {
-        let start = i + 1 + self.run_after(i + 1, Class::Space, big);
+        let start = i.saturating_add(1).saturating_add(self.run_after(i.saturating_add(1), Class::Space, big));
         let Some(c) = self.char_at(start) else { return self.len().saturating_sub(1) };
-        start + self.run_after(start, class(c, big), big) - 1
+        start.saturating_add(self.run_after(start, class(c, big), big)).saturating_sub(1)
     }
 
     /// `ge` / `gE`: end (last char) of the previous word.
@@ -129,8 +129,9 @@ impl<'t> Buffer<'t> {
         let Some(c) = self.char_at(i) else { return i.saturating_sub(1) };
         let of = class(c, big);
         // Out of the current word, then over the spaces before it.
-        let before_word = if of == Class::Space { i } else { i.saturating_sub(self.run_before(i + 1, of, big)) };
-        before_word.saturating_sub(self.run_before(before_word + 1, Class::Space, big))
+        let before_word =
+            if of == Class::Space { i } else { i.saturating_sub(self.run_before(i.saturating_add(1), of, big)) };
+        before_word.saturating_sub(self.run_before(before_word.saturating_add(1), Class::Space, big))
     }
 
     /// The word under the cursor for `*` / `#` (or the next one on the line), e.g. `animmotion`.

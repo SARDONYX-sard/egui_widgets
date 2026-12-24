@@ -220,12 +220,12 @@ impl DocumentEdit<'_> {
     {
         // Byte ranges, last first: each leaves the bytes before it where they were.
         let line_starts: Vec<usize> =
-            std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect();
+            std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at.saturating_add(1))).collect();
         let byte_at = |line: usize, column: usize| {
             let start = *line_starts.get(line)?;
-            let line_text = &text[start..text[start..].find('\n').map_or(text.len(), |end| start + end)];
+            let line_text = &text[start..text[start..].find('\n').map_or(text.len(), |end| start.saturating_add(end))];
             let offset = line_text.char_indices().map(|(at, _)| at).chain([line_text.len()]).nth(column)?;
-            Some(start + offset)
+            Some(start.saturating_add(offset))
         };
         let mut ranges: Vec<(Range<usize>, &str)> = edits
             .into_iter()

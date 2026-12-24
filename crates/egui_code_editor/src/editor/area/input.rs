@@ -66,7 +66,7 @@ pub(super) fn handle(
         state.wanted_x = None; // moved by something else: a click, the keymap, the host
     }
     let mut input = Input {
-        selection: stored.unwrap_or(Selection::one(len)).within(len),
+        selection: stored.unwrap_or_else(|| Selection::one(len)).within(len),
         os: ui.os(),
         now: ui.input(|input| input.time),
         editing,
@@ -171,14 +171,13 @@ impl Input<'_, '_> {
             return true;
         }
         let (key, modifiers) = match (emacs, key) {
-            (false, _) => (key, modifiers),
             (true, Key::A) => (Key::Home, Modifiers::NONE),
             (true, Key::E) => (Key::End, Modifiers::NONE),
             (true, Key::P) => (Key::ArrowUp, Modifiers::NONE),
             (true, Key::N) => (Key::ArrowDown, Modifiers::NONE),
             (true, Key::B) => (Key::ArrowLeft, Modifiers::NONE),
             (true, Key::F) => (Key::ArrowRight, Modifiers::NONE),
-            (true, _) => (key, modifiers),
+            _ => (key, modifiers),
         };
 
         let Some((head, wanted_x)) = self.target(key, modifiers) else { return false };
@@ -264,7 +263,7 @@ impl Input<'_, '_> {
     }
 
     /// The cursor after an undo or a redo.
-    fn go_back(&mut self, head: Option<usize>) {
+    const fn go_back(&mut self, head: Option<usize>) {
         if let Some(head) = head {
             self.selection = Selection::one(head);
             self.state.wanted_x = None;

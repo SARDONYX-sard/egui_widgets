@@ -140,7 +140,7 @@ pub(crate) fn next_match(matches: &[Range<usize>], from: usize, forward: bool) -
 
 /// 1-based number of the match starting at `at` (for `[2/5]`), or `None` if none does.
 pub(crate) fn index_of(matches: &[Range<usize>], at: usize) -> Option<usize> {
-    matches.iter().position(|m| m.start == at).map(|i| i + 1)
+    matches.iter().position(|m| m.start == at).map(|i| i.saturating_add(1))
 }
 
 pub(crate) fn is_word(c: char) -> bool {

@@ -75,14 +75,14 @@ impl<'t> Buffer<'t> {
     pub(crate) fn pos(self, at: usize) -> LinePos {
         let at = at.min(self.len());
         let line = self.line_of(at);
-        LinePos { line, column: at - self.line_chars(line).start }
+        LinePos { line, column: at.saturating_sub(self.line_chars(line).start) }
     }
 
     /// Line and column -> char index. A column past the line's end is its end.
     #[inline]
     pub(crate) fn char_of(self, pos: LinePos) -> usize {
         let chars = self.line_chars(pos.line);
-        (chars.start + pos.column).min(chars.end)
+        chars.start.saturating_add(pos.column).min(chars.end)
     }
 
     /// Char index -> byte.
@@ -92,23 +92,23 @@ impl<'t> Buffer<'t> {
         }
         let line = self.line_of(at);
         let (bytes, chars) = (self.document.lines.byte_range(line), self.line_chars(line));
-        let column = at - chars.start;
+        let column = at.saturating_sub(chars.start);
         if bytes.len() == chars.len() {
-            return bytes.start + column; // ASCII
+            return bytes.start.saturating_add(column); // ASCII
         }
         let columns = self.line(line).char_indices().map(|(byte, _)| byte);
-        bytes.start + columns.chain([bytes.len()]).nth(column).unwrap_or(bytes.len())
+        bytes.start.saturating_add(columns.chain([bytes.len()]).nth(column).unwrap_or_else(|| bytes.len()))
     }
 
     /// Byte (of a char's start) -> char index.
     pub(crate) fn char_of_byte(self, at: usize) -> usize {
         let line = self.document.lines.line_of_byte(at);
         let (bytes, chars) = (self.document.lines.byte_range(line), self.line_chars(line));
-        let column = at.min(self.text.len()) - bytes.start;
+        let column = at.min(self.text.len()).saturating_sub(bytes.start);
         if bytes.len() == chars.len() {
-            return chars.start + column; // ASCII
+            return chars.start.saturating_add(column); // ASCII
         }
-        chars.start + self.text.get(bytes.start..at).map_or(column, |before| before.chars().count())
+        chars.start.saturating_add(self.text.get(bytes.start..at).map_or(column, |before| before.chars().count()))
     }
 
     /// The chars of `range` as text.

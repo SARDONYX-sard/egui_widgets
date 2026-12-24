@@ -34,7 +34,7 @@ pub(super) fn parse(keys: &[VimKey]) -> Parse {
     }
     let done = |command, count2: Option<usize>| {
         let explicit_count = count1.is_some() || count2.is_some();
-        let count = count1.unwrap_or(1) * count2.unwrap_or(1);
+        let count = count1.unwrap_or(1).saturating_mul(count2.unwrap_or(1));
         Parse::Done { command, count, explicit_count, register }
     };
 

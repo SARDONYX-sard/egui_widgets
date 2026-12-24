@@ -63,7 +63,7 @@ impl ProblemsCursor {
     pub const fn apply(&mut self, key: ProblemsKey, len: usize) -> Option<usize> {
         let last = len.saturating_sub(1);
         match key {
-            ProblemsKey::Next => self.row = if self.row < last { self.row + 1 } else { last },
+            ProblemsKey::Next => self.row = if self.row < last { self.row.saturating_add(1) } else { last },
             ProblemsKey::Previous => self.row = self.row.saturating_sub(1),
             ProblemsKey::First => self.row = 0,
             ProblemsKey::Last => self.row = last,
@@ -108,8 +108,8 @@ fn read_keys(ctx: &egui::Context) -> Vec<ProblemsKey> {
 #[must_use]
 pub fn counts<'a>(problems: impl IntoIterator<Item = &'a Diagnostic>) -> (usize, usize) {
     problems.into_iter().fold((0, 0), |(errors, warnings), problem| match problem.severity {
-        Severity::Error => (errors + 1, warnings),
-        Severity::Warning => (errors, warnings + 1),
+        Severity::Error => (errors.saturating_add(1), warnings),
+        Severity::Warning => (errors, warnings.saturating_add(1)),
     })
 }
 
@@ -130,7 +130,7 @@ pub fn worst<'a>(problems: impl IntoIterator<Item = &'a Diagnostic>) -> Option<S
 /// clicked to show or hide the panel.
 pub fn status_counts(ui: &mut egui::Ui, (errors, warnings): (usize, usize)) -> egui::Response {
     let visuals = ui.visuals();
-    let quiet = errors + warnings == 0;
+    let quiet = errors.saturating_add(warnings) == 0;
     let color = |severity: Severity| if quiet { visuals.weak_text_color() } else { severity.color(visuals) };
     let font = egui::TextStyle::Body.resolve(ui.style());
     let mut job = egui::text::LayoutJob::default();
@@ -244,7 +244,7 @@ impl<'a> ProblemsPanel<'a> {
                         if row.inner || went == Some(flat) {
                             clicked = Some((at, index, flat));
                         }
-                        flat += 1;
+                        flat = flat.saturating_add(1);
                     }
                 };
                 for (at, group) in groups.iter().enumerate().filter(|(_, group)| !group.problems.is_empty()) {
@@ -278,7 +278,7 @@ fn problem_row(
     let row = ui.horizontal_wrapped(|ui| {
         ui.colored_label(problem.severity.color(ui.visuals()), problem.severity.icon());
         let clicked = ui.link(&problem.message).clicked();
-        ui.weak(format!("Ln {}, Col {}", problem.line + 1, problem.columns.start + 1));
+        ui.weak(format!("Ln {}, Col {}", problem.line.saturating_add(1), problem.columns.start.saturating_add(1)));
         extra(ui);
         clicked
     });

@@ -62,8 +62,8 @@ fn add(line: &str, indent: usize, comment: Comment) -> (String, usize, isize) {
     let at: usize = line.chars().take(indent).map(char::len_utf8).sum();
     let (head, rest) = line.split_at(at);
     let (changed, width) = match comment {
-        Comment::Line(mark) => (format!("{head}{mark} {rest}"), mark.chars().count() + 1),
-        Comment::Block(open, close) => (format!("{head}{open} {rest} {close}"), open.chars().count() + 1),
+        Comment::Line(mark) => (format!("{head}{mark} {rest}"), mark.chars().count().saturating_add(1)),
+        Comment::Block(open, close) => (format!("{head}{open} {rest} {close}"), open.chars().count().saturating_add(1)),
     };
     (changed, indent, isize::try_from(width).unwrap_or(0))
 }
@@ -82,8 +82,8 @@ fn remove(line: &str, comment: Comment) -> (String, usize, isize) {
     let body = body.strip_suffix(close).unwrap_or(body);
     let body = if close.is_empty() { body } else { body.strip_suffix(' ').unwrap_or(body) };
     let (body, space) = body.strip_prefix(' ').map_or((body, 0), |body| (body, 1));
-    let width = open.chars().count() + space;
-    (format!("{head}{body}"), indent, -isize::try_from(width).unwrap_or(0))
+    let width = open.chars().count().saturating_add(space);
+    (format!("{head}{body}"), indent, 0_isize.saturating_sub_unsigned(width))
 }
 
 /// Where `column` of `line` is after `edits`. e.g. `//` put in at column 2: column 4 -> 7

@@ -33,8 +33,6 @@
 //! and colored, and the editor remembers where each line is. A text that only gets longer, as a log, is
 //! told by [`CodeEditor::text_version`].
 
-#![allow(clippy::arithmetic_side_effects, reason = "to be gone through with its new text base")]
-
 mod command;
 mod document;
 mod editor;
