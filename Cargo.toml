@@ -148,3 +148,11 @@ useless_let_if_seq                 = "deny"
 useless_transmute                  = "deny"
 verbose_file_reads                 = "deny"
 wildcard_dependencies              = "deny"
+
+[profile.dev]
+# Backtraces still have the file and the line. For the values of variables in a debugger, set it to `true`.
+debug = "line-tables-only"
+
+# The dependencies: nobody steps through them.
+[profile.dev.package."*"]
+debug = false
