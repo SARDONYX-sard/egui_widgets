@@ -6,14 +6,6 @@ mod table;
 mod text;
 mod theme {
     pub(super) use egui_glass::{Palette, paint::lerp as interpolate_color};
-    pub(super) fn paint_focus_ring(painter: &egui::Painter, rect: egui::Rect, radius: f32, color: egui::Color32) {
-        painter.rect_stroke(
-            rect.expand(1.0),
-            radius,
-            egui::Stroke::new(1.5, color.gamma_multiply(0.55)),
-            egui::StrokeKind::Outside,
-        );
-    }
 }
 
 pub use egui_glass::{

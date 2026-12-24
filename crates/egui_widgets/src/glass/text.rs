@@ -3,7 +3,7 @@
 // ref: https://github.com/pjankiewicz/egui-shadcn/tree/fa5ceeed623eea983765fa4f886dd610d8b39470/src/widgets
 //! Glass drop-ins for [`egui::TextEdit`] and [`egui::Label`].
 
-use super::theme::{Palette, interpolate_color, paint_focus_ring};
+use super::theme::{Palette, interpolate_color};
 
 /// A framed single-line text input, like [`egui::TextEdit::singleline`].
 ///
@@ -123,7 +123,7 @@ impl egui::Widget for TextEdit<'_> {
     }
 }
 
-/// The frame of a field (its background, its border lighter while pointed at): allocates it and
+/// The frame of a field (its background and border a little stronger while pointed at): allocates it and
 /// returns `(the frame, inside its padding)`.
 fn field_frame(ui: &mut egui::Ui, theme: &Palette, size: egui::Vec2) -> (egui::Rect, egui::Rect) {
     let h_padding: f32 = 10.0; // px-2.5
@@ -133,11 +133,7 @@ fn field_frame(ui: &mut egui::Ui, theme: &Palette, size: egui::Vec2) -> (egui::R
 
     let (outer_rect, outer_response) = ui.allocate_exact_size(size, egui::Sense::hover());
     let outer_hovered = outer_response.hovered() || ui.rect_contains_pointer(outer_rect);
-    let (bg, border_color) = if outer_hovered {
-        (interpolate_color(base_bg, theme.sel, 0.35), theme.line_strong)
-    } else {
-        (base_bg, theme.line)
-    };
+    let (bg, border_color) = if outer_hovered { (theme.fill2, theme.line_strong) } else { (base_bg, theme.line) };
     ui.painter().rect_filled(outer_rect, cr, bg);
     let border = egui::Stroke::new(1.0_f32, border_color);
     ui.painter().rect_stroke(outer_rect, cr, border, egui::epaint::StrokeKind::Inside);
@@ -149,16 +145,12 @@ fn field_frame(ui: &mut egui::Ui, theme: &Palette, size: egui::Vec2) -> (egui::R
     (outer_rect, inner_rect)
 }
 
-/// The ring of a field with the keyboard.
+/// The border of a field with the keyboard: clear, but without the accent, which would draw the eye
+/// from the text in it.
 fn field_focus(ui: &egui::Ui, theme: &Palette, outer_rect: egui::Rect) {
-    let stroke = egui::Stroke::new(1.0_f32, theme.accent);
-    ui.painter().rect_stroke(
-        outer_rect,
-        egui::CornerRadius::same(theme.menu_radius),
-        stroke,
-        egui::epaint::StrokeKind::Inside,
-    );
-    paint_focus_ring(ui.painter(), outer_rect, f32::from(theme.menu_radius), theme.accent);
+    let border = egui::Stroke::new(1.0_f32, theme.text2);
+    let radius = egui::CornerRadius::same(theme.menu_radius);
+    ui.painter().rect_stroke(outer_rect, radius, border, egui::epaint::StrokeKind::Inside);
 }
 
 /// A row as high as a field from the start, its contents in its middle: a label put in before a
