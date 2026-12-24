@@ -23,7 +23,7 @@ pub fn frame_ui(ui: &mut egui::Ui, rect: Rect) -> egui::Ui {
 pub enum Backdrop {
     /// The desktop, untouched (needs a transparent window).
     Clear,
-    /// A painted wallpaper of soft color blobs.
+    /// A painted wallpaper: soft folds of colored light.
     #[default]
     Wallpaper,
     /// The desktop blurred by the OS: acrylic on Windows, vibrancy on macOS.

@@ -115,10 +115,10 @@ palette! {
     fill2: "Inputs, hovered rows.",
     control: "Buttons and other controls.",
     sel: "Selected list rows.",
-    wall1: "Wallpaper blob, top left.",
-    wall2: "Wallpaper blob, top right.",
-    wall3: "Wallpaper blob, bottom right.",
-    wall4: "Wallpaper blob, bottom left.",
+    wall1: "Wallpaper color, top left.",
+    wall2: "Wallpaper color, top right.",
+    wall3: "Wallpaper color, bottom right.",
+    wall4: "Wallpaper color, bottom left.",
     wall_base: "Wallpaper base color.",
 }
 
