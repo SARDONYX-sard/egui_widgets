@@ -31,22 +31,39 @@ impl Language for Xml {
 
     fn highlight(&self, line: &str, visuals: &egui::Visuals) -> Vec<(Range<usize>, Color32)> {
         let palette = Palette::new(visuals.dark_mode);
-        let chars: Vec<char> = line.chars().collect();
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(16); // `<a b="c">1</a>` has 12.
         let mut i = 0;
 
-        while i < chars.len() {
-            if starts_with(&chars, i, "<!--") {
-                let end = find(&chars, i + 4, "-->").map_or(chars.len(), |e| e + 3);
+        while let Some(rest) = line.get(i..).filter(|rest| !rest.is_empty()) {
+            if let Some(comment) = rest.strip_prefix("<!--") {
+                let end = comment.find("-->").map_or(line.len(), |at| i + "<!--".len() + at + "-->".len());
                 out.push((i..end, palette.comment));
                 i = end;
-            } else if chars[i] == '<' {
-                i = tag(&chars, i, &palette, &mut out);
+            } else if rest.starts_with('<') {
+                i = tag(line, i, &palette, &mut out);
             } else {
-                i = text_token(&chars, i, &palette, &mut out);
+                i = text_token(line, i, &palette, &mut out);
             }
         }
+        if !line.is_ascii() {
+            to_columns(line, &mut out);
+        }
         out
+    }
+}
+
+/// The byte ranges `found` in `line`, in order, as ranges of chars.
+///
+/// e.g. `語 #1`: `4..6` -> `2..4`
+fn to_columns(line: &str, found: &mut [(Range<usize>, Color32)]) {
+    let (mut byte, mut column) = (0, 0);
+    let mut column_at = |to: usize| {
+        column += line[byte..to].chars().count();
+        byte = to;
+        column
+    };
+    for (range, _) in found {
+        *range = column_at(range.start)..column_at(range.end);
     }
 }
 
@@ -83,22 +100,22 @@ impl Palette {
     }
 }
 
-/// `<name attr="value" ...>` / `</name>` / `<?xml ...?>` starting at `start` (`<`).
-/// Returns the index after the tag (or the line end for an unclosed tag).
-fn tag(chars: &[char], start: usize, p: &Palette, out: &mut Vec<(Range<usize>, Color32)>) -> usize {
+/// `<name attr="value" ...>` / `</name>` / `<?xml ...?>` starting at the byte `start` (`<`).
+/// Returns the byte after the tag (or the line end for an unclosed tag).
+fn tag(line: &str, start: usize, p: &Palette, out: &mut Vec<(Range<usize>, Color32)>) -> usize {
     // `<`, `</`, `<?`
     let mut i = start + 1;
-    if matches!(chars.get(i), Some('/' | '?')) {
+    if line[i..].starts_with(['/', '?']) {
         i += 1;
     }
     out.push((start..i, p.punct));
 
-    let name_end = scan(chars, i, |c| !c.is_whitespace() && !matches!(c, '>' | '/' | '?'));
+    let name_end = scan(line, i, |c| !c.is_whitespace() && !matches!(c, '>' | '/' | '?'));
     out.push((i..name_end, p.tag));
     i = name_end;
 
-    while i < chars.len() {
-        match chars[i] {
+    while let Some(c) = line[i..].chars().next() {
+        match c {
             '>' => {
                 out.push((i..i + 1, p.punct));
                 return i + 1;
@@ -108,13 +125,13 @@ fn tag(chars: &[char], start: usize, p: &Palette, out: &mut Vec<(Range<usize>, C
                 i += 1;
             }
             quote @ ('"' | '\'') => {
-                let end = chars[i + 1..].iter().position(|&c| c == quote).map_or(chars.len(), |n| i + n + 2);
+                let end = line[i + 1..].find(quote).map_or(line.len(), |at| i + at + 2);
                 out.push((i..end, p.string));
                 i = end;
             }
-            c if c.is_whitespace() => i += 1,
+            c if c.is_whitespace() => i += c.len_utf8(),
             _ => {
-                let end = scan(chars, i, |c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'));
+                let end = scan(line, i, |c| !c.is_whitespace() && !matches!(c, '=' | '>' | '/'));
                 out.push((i..end, p.attr));
                 i = end;
             }
@@ -124,13 +141,13 @@ fn tag(chars: &[char], start: usize, p: &Palette, out: &mut Vec<(Range<usize>, C
 }
 
 /// One word of text between tags. e.g., `0.100000`, `#0042`, `(1.0`
-fn text_token(chars: &[char], start: usize, p: &Palette, out: &mut Vec<(Range<usize>, Color32)>) -> usize {
+fn text_token(line: &str, start: usize, p: &Palette, out: &mut Vec<(Range<usize>, Color32)>) -> usize {
     let is_sep = |c: char| c.is_whitespace() || matches!(c, '<' | '(' | ')' | ',');
-    if is_sep(chars[start]) {
-        return start + 1;
+    let end = scan(line, start, |c| !is_sep(c));
+    let word = &line[start..end];
+    if word.is_empty() {
+        return start + line[start..].chars().next().map_or(1, char::len_utf8);
     }
-    let end = scan(chars, start, |c| !is_sep(c));
-    let word: String = chars[start..end].iter().collect();
     if word.starts_with('#') && word.len() > 1 {
         out.push((start..end, p.pointer));
     } else if word.parse::<f64>().is_ok() || word == "true" || word == "false" {
@@ -139,17 +156,9 @@ fn text_token(chars: &[char], start: usize, p: &Palette, out: &mut Vec<(Range<us
     end
 }
 
-/// End of the run of chars from `start` that satisfy `keep`.
-fn scan(chars: &[char], start: usize, keep: impl Fn(char) -> bool) -> usize {
-    chars[start..].iter().position(|&c| !keep(c)).map_or(chars.len(), |n| start + n)
-}
-
-fn starts_with(chars: &[char], at: usize, pat: &str) -> bool {
-    pat.chars().enumerate().all(|(n, p)| chars.get(at + n) == Some(&p))
-}
-
-fn find(chars: &[char], from: usize, pat: &str) -> Option<usize> {
-    (from..chars.len()).find(|&i| starts_with(chars, i, pat))
+/// End of the run of chars from the byte `start` that satisfy `keep`.
+fn scan(line: &str, start: usize, keep: impl Fn(char) -> bool) -> usize {
+    line[start..].find(|c| !keep(c)).map_or(line.len(), |at| start + at)
 }
 
 #[cfg(test)]
@@ -177,5 +186,13 @@ mod tests {
         let p = Palette::new(true);
         let got = kinds("#0042 <!-- note -->");
         assert_eq!(got, vec![("#0042".into(), p.pointer), ("<!-- note -->".into(), p.comment)]);
+    }
+
+    #[test]
+    fn columns_are_chars() {
+        let got = kinds("あ #1 <い う='え'>");
+        let p = Palette::new(true);
+        assert_eq!(got[0], ("#1".into(), p.pointer));
+        assert!(got.contains(&("い".into(), p.tag)) && got.contains(&("'え'".into(), p.string)), "{got:?}");
     }
 }

@@ -132,12 +132,7 @@ fn layout(
             fill(&mut backgrounds, columns, match_bg);
         }
 
-        append_runs(
-            &mut job,
-            line,
-            Runs { colors: &colors, underlines: &underlines, backgrounds: &backgrounds },
-            &font_id,
-        );
+        append_runs(&mut job, line, |i| (colors[i], underlines[i], backgrounds[i]), &font_id);
     }
 
     ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -158,20 +153,21 @@ pub fn line_job_at(ui: &egui::Ui, line_no: usize, line: &str, language: &dyn Lan
 }
 
 /// `line` in its `colored` ranges, the rest in the text color.
+///
+/// Drawing code asks for each visible line in every frame: only what the job keeps is allocated, and the colors.
 fn job_of(ui: &egui::Ui, line: &str, colored: Vec<(std::ops::Range<usize>, Color32)>) -> LayoutJob {
     let font_id = egui::TextStyle::Monospace.resolve(ui.style());
-    let visuals = ui.visuals();
-
-    let mut colors = vec![visuals.text_color(); line.chars().count()];
-    for (columns, color) in colored {
-        fill(&mut colors, columns, color);
-    }
-    let underlines = vec![None; colors.len()];
-    let backgrounds = vec![Color32::TRANSPARENT; colors.len()];
 
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
-    append_runs(&mut job, line, Runs { colors: &colors, underlines: &underlines, backgrounds: &backgrounds }, &font_id);
+    job.text.reserve(line.len());
+    job.sections.reserve(2 * colored.len() + 1); // Each range, and what is between them.
+
+    let mut colors = vec![ui.visuals().text_color(); line.chars().count()];
+    for (columns, color) in colored {
+        fill(&mut colors, columns, color);
+    }
+    append_runs(&mut job, line, |i| (colors[i], None, Color32::TRANSPARENT), &font_id);
     job
 }
 
@@ -182,36 +178,30 @@ fn fill<T: Copy>(slots: &mut [T], range: std::ops::Range<usize>, value: T) {
     }
 }
 
-/// Per-char styles of one line (all the same length: one entry per char).
-struct Runs<'a> {
-    colors: &'a [Color32],
-    underlines: &'a [Option<Color32>],
-    backgrounds: &'a [Color32],
-}
+/// The color, the underline and the background of a char.
+type CharStyle = (Color32, Option<Color32>, Color32);
 
-impl Runs<'_> {
-    /// The style of char `i`.
-    const fn style(&self, i: usize) -> (Color32, Option<Color32>, Color32) {
-        (self.colors[i], self.underlines[i], self.backgrounds[i])
-    }
-}
+/// Emits one section per run of chars that share the same style. `style`: of the char at a column.
+fn append_runs(job: &mut LayoutJob, line: &str, style: impl Fn(usize) -> CharStyle, font_id: &egui::FontId) {
+    let mut append = |run: std::ops::Range<usize>, (color, underline, background): CharStyle| {
+        let format = egui::TextFormat { background, ..format(font_id, color, underline) };
+        job.append(&line[run], 0.0, format);
+    };
 
-/// Emits one section per run of chars that share the same style.
-fn append_runs(job: &mut LayoutJob, line: &str, runs: Runs<'_>, font_id: &egui::FontId) {
-    // Byte offset of every char, plus the end, so runs can be sliced from `line`.
-    let mut bytes: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
-    bytes.push(line.len());
-
-    let len = runs.colors.len();
-    let mut run_start = 0;
-    for col in 1..=len {
-        if col == len || runs.style(col) != runs.style(run_start) {
-            let (color, underline, background) = runs.style(run_start);
-            let mut format = format(font_id, color, underline);
-            format.background = background;
-            job.append(&line[bytes[run_start]..bytes[col]], 0.0, format);
-            run_start = col;
+    let mut run = None; // (the byte it starts at, its style)
+    for (column, (at, _)) in line.char_indices().enumerate() {
+        let next = style(column);
+        match run {
+            Some((_, current)) if current == next => {}
+            Some((start, current)) => {
+                append(start..at, current);
+                run = Some((at, next));
+            }
+            None => run = Some((at, next)),
         }
+    }
+    if let Some((start, current)) = run {
+        append(start..line.len(), current);
     }
 }
 
