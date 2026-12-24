@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+    paths-ignore:
+      - "**/*.md"
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Check format
+        # Nightly: `.rustfmt.toml` groups the imports, which stable leaves as they are.
+        run: |
+          rustup toolchain install nightly --profile minimal --component rustfmt
+          cargo +nightly fmt --all -- --check
+
+  lint-and-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Not Linux: the window backend there is the app's choice (eframe's `x11` / `wayland`).
+        platform: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Update Rust
+        run: rustup update stable && rustup default stable && rustup component add clippy
+      - uses: Swatinem/rust-cache@v2.9.1
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Lint (without the optional features)
+        run: cargo clippy --workspace --locked -- -D warnings
+      - name: Build
+        run: cargo build --workspace --all-targets --all-features --locked
