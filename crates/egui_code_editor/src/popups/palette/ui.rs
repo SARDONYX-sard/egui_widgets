@@ -2,6 +2,7 @@
 //! The logic is in [`crate::popups::palette`].
 
 use egui::{Key, Modifiers};
+use egui_widgets::glass::MenuItem;
 
 use crate::popups::palette::{
     EditorAction, EditorLabels, Palette, PaletteContext, PaletteKeys, Picked, Triggers, commands,
@@ -198,42 +199,55 @@ fn draw<'a>(palette: &mut Palette, ui: &egui::Ui, input: PaletteInput<'a, '_>, r
                 let list = egui::ScrollArea::vertical().max_height(list_height).auto_shrink([false, false]);
                 let follow = std::mem::take(&mut palette.scroll_to_selected);
                 list.show(ui, |ui| {
+                    // Once for all rows: one that is wider than the list must not widen those below it.
+                    let width = ui.available_width();
                     for (i, command) in rows.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            // VS Code's `⚙`: change the keys of the command.
-                            let gear = if command.configurable { CONFIGURE_WIDTH } else { 0.0 };
-                            let button = egui_widgets::glass::MenuItem::new(command.label.as_ref())
-                                .selected(i == palette.selected)
-                                .trailing(command.shortcut);
-                            let row = ui.add_sized([ui.available_width() - gear, 0.0], button);
-                            if follow && i == palette.selected {
-                                // At once, as the editor's keymap moves: it wraps from the end to the top.
-                                let instant = egui::style::ScrollAnimation::none();
-                                ui.scroll_to_rect_animation(row.rect, None, instant);
-                            }
-                            if row.clicked() {
-                                clicked = Some(command.picked);
-                            }
-                            let configure = match command.picked {
-                                Picked::Host(id) => Picked::Configure(id),
-                                Picked::Builtin(builtin) => Picked::ConfigureBuiltin(builtin),
-                                _ => return,
-                            };
-                            if command.configurable
-                                && ui
-                                    .add(egui_widgets::glass::Button::new("⚙").ghost().small())
-                                    .on_hover_text(input.labels.configure_keybinding)
-                                    .clicked()
-                            {
-                                clicked = Some(configure);
-                            }
-                        });
+                        let is_selected = i == palette.selected;
+                        let (rect, picked) = row(ui, width, command, is_selected, input.labels.configure_keybinding);
+                        if follow && is_selected {
+                            // At once, as the editor's keymap moves: it wraps from the end to the top.
+                            ui.scroll_to_rect_animation(rect, None, egui::style::ScrollAnimation::none());
+                        }
+                        clicked = picked.or(clicked);
                     }
                 });
             });
         });
     palette.rect = Some(area.response.rect);
     clicked
+}
+
+/// One row, `width` wide: the command, its keys, and at the right end VS Code's `⚙`, to change them.
+/// Returns where it is, and what was clicked in it.
+fn row<'a>(
+    ui: &mut egui::Ui,
+    width: f32,
+    command: &Row<'a>,
+    is_selected: bool,
+    configure_hint: &str,
+) -> (egui::Rect, Option<Picked<'a>>) {
+    let (_, rect) = ui.allocate_space(egui::vec2(width, MenuItem::HEIGHT));
+    let configure = match command.picked {
+        Picked::Host(id) if command.configurable => Some(Picked::Configure(id)),
+        Picked::Builtin(builtin) if command.configurable => Some(Picked::ConfigureBuiltin(builtin)),
+        _ => None,
+    };
+    let (label, gear) = rect.split_left_right_at_x(rect.right() - configure.map_or(0.0, |_| CONFIGURE_WIDTH));
+    // (Children of their own: whatever they take, the list stays as wide as it is.)
+    let child = |ui: &mut egui::Ui, rect, align| {
+        let layout = egui::Layout::left_to_right(egui::Align::Center).with_main_align(align);
+        ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
+    };
+
+    let item = MenuItem::new(command.label.as_ref()).highlighted(is_selected).trailing(command.shortcut);
+    let mut clicked = child(ui, label, egui::Align::Min).add(item).clicked().then_some(command.picked);
+    if configure.is_some() {
+        let button = egui_widgets::glass::Button::new("⚙").ghost().small();
+        if child(ui, gear, egui::Align::Center).add(button).on_hover_text(configure_hint).clicked() {
+            clicked = configure;
+        }
+    }
+    (rect, clicked)
 }
 
 /// The list's height in an editor whose view is `view_height` tall. See [`LIST_SHARE`].
@@ -244,8 +258,68 @@ fn list_height(view_height: f32) -> f32 {
 }
 
 /// The room of a row's `⚙`.
-const CONFIGURE_WIDTH: f32 = 22.0;
+const CONFIGURE_WIDTH: f32 = 30.0;
 
 fn field_id(editor: egui::Id) -> egui::Id {
     editor.with("palette_field")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{EditorFeatures, Keymap};
+
+    /// Where `text` is drawn, each time.
+    fn places(shape: &egui::Shape, text: &str, found: &mut Vec<egui::Pos2>) {
+        match shape {
+            egui::Shape::Text(drawn) if drawn.galley.text() == text => found.push(drawn.visual_bounding_rect().min),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| places(shape, text, found)),
+            _ => {}
+        }
+    }
+
+    /// The gears stay in a column, and the selected row's label where it was.
+    #[test]
+    fn the_rows_are_in_columns() {
+        let actions = [
+            EditorAction::new("a", "Aaa").with_keys("a"),
+            EditorAction::new("b", "Bbb").with_keys("ctrl+shift+b"),
+            EditorAction::new("c", "Ccc").with_keys(""),
+        ];
+        let context = PaletteContext { keymap: Keymap::Normal, features: EditorFeatures::default(), inserting: true };
+        let document = crate::document::Document::of("");
+        let ctx = egui::Context::default();
+
+        let mut palette = Palette::default();
+        palette.reopen();
+        let mut draw = |selected: usize, text: &str| {
+            let mut found = Vec::new();
+            for _ in 0..3 {
+                palette.selected = selected;
+                let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    let input = PaletteInput {
+                        id: egui::Id::unique("editor"),
+                        has_focus: false,
+                        context,
+                        labels: &EditorLabels::ENGLISH,
+                        actions: &actions,
+                        requests: None,
+                        request_keys: None,
+                        buf: document.buffer(""),
+                    };
+                    show(&mut palette, ui, input);
+                });
+                output.textures_delta.clear();
+                found.clear();
+                output.shapes.iter().for_each(|shape| places(&shape.shape, text, &mut found));
+            }
+            found
+        };
+
+        let gears = draw(0, "⚙");
+        assert!(gears.len() >= 3, "{gears:?}");
+        assert!(gears.iter().all(|gear| (gear.x - gears[0].x).abs() < 0.1), "{gears:?}");
+        assert_eq!(draw(0, "Aaa"), draw(1, "Aaa"));
+        assert!(draw(0, "✔").is_empty());
+    }
 }

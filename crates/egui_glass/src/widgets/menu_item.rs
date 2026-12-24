@@ -6,8 +6,6 @@ use egui::{Align2, Color32, Image, Rect, Response, Sense, TextStyle, Ui, Vec2, W
 
 use crate::Palette;
 
-/// Height of an entry.
-const HEIGHT: f32 = 24.0;
 /// Space between the highlight's edge and the text.
 const PAD: f32 = 10.0;
 const ICON: f32 = 16.0;
@@ -20,18 +18,23 @@ pub struct MenuItem {
     /// Shown dimmed at the right (a key shortcut, a count).
     trailing: Option<String>,
     selected: bool,
+    highlighted: bool,
     danger: bool,
     glyph: Option<super::icon::Icon>,
     close_on_click: bool,
 }
 
 impl MenuItem {
+    /// Height of an entry, in points.
+    pub const HEIGHT: f32 = 24.0;
+
     pub fn new(text: impl Into<WidgetText>) -> Self {
         Self {
             text: text.into(),
             icon: None,
             trailing: None,
             selected: false,
+            highlighted: false,
             danger: false,
             glyph: None,
             close_on_click: false,
@@ -65,6 +68,13 @@ impl MenuItem {
         self
     }
 
+    /// The one the arrow keys are on, in a list with its keyboard elsewhere (a command palette): a quiet
+    /// fill as wide as the entry, which moves nothing.
+    pub const fn highlighted(mut self, highlighted: bool) -> Self {
+        self.highlighted = highlighted;
+        self
+    }
+
     /// Red text: destructive entries.
     pub const fn danger(mut self) -> Self {
         self.danger = true;
@@ -85,7 +95,7 @@ impl Widget for MenuItem {
         // The full width of the menu, except while the menu measures its content (otherwise
         // every menu would grow to the whole screen).
         let width = if ui.is_sizing_pass() { desired } else { ui.available_width().max(desired) };
-        let (rect, response) = ui.allocate_exact_size(vec2(width, HEIGHT), Sense::click());
+        let (rect, response) = ui.allocate_exact_size(vec2(width, Self::HEIGHT), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), galley.text()));
         if self.close_on_click && response.clicked() {
             ui.close();
@@ -98,6 +108,9 @@ impl Widget for MenuItem {
         // Quick: a menu is crossed fast, a slow fade would trail behind the pointer.
         let glow = ui.ctx().animate_bool_with_time(response.id.with("hover"), hot, 0.06);
         let painter = ui.painter();
+        if self.highlighted {
+            painter.rect_filled(rect, 6.0, p.control);
+        }
         if glow > 0.0 {
             painter.rect_filled(rect, 6.0, p.accent.gamma_multiply(glow * 0.85));
         }
