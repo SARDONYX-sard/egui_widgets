@@ -2,7 +2,7 @@
 //! an accent highlight with light text under the pointer. Replaces egui's menu buttons,
 //! whose tight padding and gray hover look dated next to the glass widgets.
 
-use egui::{Align2, Color32, Image, Rect, Response, Sense, TextStyle, Ui, Vec2, Widget, WidgetInfo, WidgetText, vec2};
+use egui::{Color32, Image, Rect, Response, Sense, TextStyle, Ui, Vec2, Widget, WidgetInfo, WidgetText, vec2};
 
 use crate::Palette;
 
@@ -18,7 +18,6 @@ pub struct MenuItem {
     /// Shown dimmed at the right (a key shortcut, a count).
     trailing: Option<String>,
     selected: bool,
-    highlighted: bool,
     truncated: bool,
     danger: bool,
     glyph: Option<super::icon::Icon>,
@@ -35,7 +34,6 @@ impl MenuItem {
             icon: None,
             trailing: None,
             selected: false,
-            highlighted: false,
             truncated: false,
             danger: false,
             glyph: None,
@@ -64,16 +62,10 @@ impl MenuItem {
         self
     }
 
-    /// Marked as the current choice (a check mark at the left).
+    /// The current choice, or the one the arrow keys are on (a command palette): a quiet fill as wide as
+    /// the entry. No check mark: it would move the text of this entry only.
     pub const fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
-        self
-    }
-
-    /// The one the arrow keys are on, in a list with its keyboard elsewhere (a command palette): a quiet
-    /// fill as wide as the entry, which moves nothing.
-    pub const fn highlighted(mut self, highlighted: bool) -> Self {
-        self.highlighted = highlighted;
         self
     }
 
@@ -94,7 +86,7 @@ impl MenuItem {
 impl Widget for MenuItem {
     fn ui(self, ui: &mut Ui) -> Response {
         let p = Palette::get(ui.ctx());
-        let lead = if self.icon.is_some() || self.glyph.is_some() || self.selected { ICON + 8.0 } else { 0.0 };
+        let lead = if self.icon.is_some() || self.glyph.is_some() { ICON + 8.0 } else { 0.0 };
         let trailing = self.trailing.map(|t| {
             WidgetText::from(t).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Small)
         });
@@ -128,8 +120,9 @@ impl Widget for MenuItem {
         // Quick: a menu is crossed fast, a slow fade would trail behind the pointer.
         let glow = ui.ctx().animate_bool_with_time(response.id.with("hover"), hot, 0.06);
         let painter = ui.painter();
-        if self.highlighted {
-            painter.rect_filled(rect, 6.0, p.control);
+        if self.selected {
+            // (Not `control`: white on the white menu of the light theme.)
+            painter.rect_filled(rect, 6.0, p.fill2);
         }
         if glow > 0.0 {
             painter.rect_filled(rect, 6.0, p.accent.gamma_multiply(glow * 0.85));
@@ -141,15 +134,7 @@ impl Widget for MenuItem {
             () => p.text,
         };
         let mut x = rect.left() + PAD;
-        if self.selected {
-            painter.text(
-                egui::pos2(x + ICON / 2.0, rect.center().y),
-                Align2::CENTER_CENTER,
-                "✔",
-                egui::FontId::proportional(12.0),
-                color,
-            );
-        } else if let Some(icon) = self.glyph {
+        if let Some(icon) = self.glyph {
             let at = Rect::from_center_size(egui::pos2(x + ICON / 2.0, rect.center().y), Vec2::splat(ICON));
             super::icon::paint_icon(painter, at, icon, color);
         } else if let Some(icon) = self.icon {
@@ -174,4 +159,39 @@ pub fn menu_item(ui: &mut Ui, item: MenuItem) -> bool {
         ui.close();
     }
     clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What an entry draws: where its text is, and the fills.
+    fn draw(selected: bool, visuals: egui::Visuals) -> (egui::Pos2, Vec<Color32>) {
+        let ctx = egui::Context::default();
+        ctx.set_visuals(visuals);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.add(MenuItem::new("Debug").selected(selected));
+        });
+        output.textures_delta.clear();
+
+        let (mut text, mut fills) = (egui::Pos2::ZERO, Vec::new());
+        for shape in &output.shapes {
+            match &shape.shape {
+                egui::Shape::Text(drawn) if drawn.galley.text() == "Debug" => text = drawn.pos,
+                egui::Shape::Rect(rect) => fills.push(rect.fill),
+                _ => {}
+            }
+        }
+        (text, fills)
+    }
+
+    #[test]
+    fn the_choice_is_colored_and_its_text_stays() {
+        for visuals in [egui::Visuals::dark(), egui::Visuals::light()] {
+            let (text, fills) = draw(false, visuals.clone());
+            let (chosen_text, chosen_fills) = draw(true, visuals);
+            assert_eq!(chosen_text, text);
+            assert_eq!(chosen_fills.len(), fills.len() + 1, "{chosen_fills:?}");
+        }
+    }
 }

@@ -7,7 +7,7 @@ use super::{Button, text::TextEdit, theme::Palette};
 
 /// What the button has beside its text: the padding, the chevron.
 const TRIGGER_CHROME: f32 = 36.0;
-/// What a menu row has beside its text: the padding, the check mark, a scroll bar.
+/// What a menu row has beside its text: the padding, a scroll bar.
 const ITEM_CHROME: f32 = 40.0;
 /// Default of [`ComboBox::min_width`].
 const MIN_TRIGGER_WIDTH: f32 = 72.0;

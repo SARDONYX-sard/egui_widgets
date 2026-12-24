@@ -244,8 +244,7 @@ fn row<'a>(
         ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
     };
 
-    let item =
-        MenuItem::new(command.label.as_ref()).highlighted(is_selected).truncated(true).trailing(command.shortcut);
+    let item = MenuItem::new(command.label.as_ref()).selected(is_selected).truncated(true).trailing(command.shortcut);
     let mut clicked = child(ui, label, egui::Align::Min).add(item).clicked().then_some(command.picked);
     if configure.is_some() {
         let button = egui_widgets::glass::Button::new("⚙").ghost().small();
