@@ -14,12 +14,12 @@
 //! - modes: Normal, Insert, Visual (`v`), Visual Line (`V`), prompts (`:`, `/`, `?`)
 //! - keys: see [`command`] (grammar), [`insert`], [`prompt`] (search), [`ex`] (`:s`, `:sort`, ...)
 //! - `.` and macros ([`repeat`]), registers ([`registers`]), marks and jumps ([`marks`])
-//! - undo/redo ([`history`]); yanks also go to the system clipboard
+//! - undo/redo ([`crate::document`]); yanks also go to the system clipboard
 //!
 //! # Modules
 //! - input: [`keys`] -> [`parse`] ([`command`] types)
 //! - running: [`exec`] (dispatch), [`motion`], [`edit`], [`textobj`], [`insert`], [`prompt`], [`ex`]
-//! - state: [`buffer`], [`history`], [`registers`], [`marks`], [`repeat`]
+//! - state: [`buffer`], [`registers`], [`marks`], [`repeat`]
 
 mod block;
 mod buffer;
@@ -27,7 +27,6 @@ mod command;
 mod edit;
 mod ex;
 mod exec;
-mod history;
 mod insert;
 mod keys;
 mod marks;
@@ -45,7 +44,6 @@ use egui::text::{CCursor, CCursorRange};
 use self::{
     buffer::Buffer,
     command::{Command, Simple},
-    history::History,
     keys::VimKey,
     marks::Marks,
     motion::Find,
@@ -55,6 +53,7 @@ use self::{
     repeat::{Change, Repeat},
 };
 use super::{KeymapOutput, Scroll, StatusLine, StatusMode, View};
+use crate::document::Editing;
 
 /// Current Vim mode.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -137,11 +136,6 @@ pub(crate) struct VimState {
     block_insert: Option<block::BlockInsert>,
     marks: Marks,
     repeat: Repeat,
-    /// Undo history (`u`, `Ctrl+R`).
-    history: History,
-    /// The text as Vim last saw it; if it differs now, it was edited outside Vim
-    /// (Insert-mode typing, a quick fix, ...) and that edit gets an undo point.
-    known_text: Option<String>,
     /// Selection we stored last frame; if the `TextEdit` reports another one, the mouse moved it.
     last_range: Option<CCursorRange>,
     /// The visible lines (for `H`, `M`, `L`, `Ctrl+D`, ...).
@@ -210,22 +204,22 @@ impl VimState {
         StatusLine { mode, text: format!("{recording}{pending}") }
     }
     /// Char index of the block cursor (Normal / Visual modes), if any.
-    pub(crate) fn block_cursor(&self, current: Option<usize>, text: &str) -> Option<usize> {
+    pub(crate) fn block_cursor(&self, current: Option<usize>, buf: Buffer<'_>) -> Option<usize> {
         match self.mode {
             Mode::Insert => None,
             Mode::Visual | Mode::VisualLine | Mode::VisualBlock => Some(self.cursor),
-            Mode::Normal => current.map(|i| Buffer::new(text).clamp_normal(i)),
+            Mode::Normal => current.map(|i| buf.clamp_normal(i)),
         }
     }
 
-    /// Runs this frame's keys. Call **before** showing the `TextEdit` with id `id`.
+    /// Runs this frame's keys. Call **before** showing the editor with id `id`.
     /// `host_keys`: the host's key bindings have the leader (`Space e`, ...; see
     /// [`crate::CodeEditor::requests`]): a `Space` that starts a command is theirs, not Vim's.
     pub(super) fn handle(
         &mut self,
         ui: &egui::Ui,
         id: egui::Id,
-        text: &mut String,
+        editing: &mut Editing<'_>,
         (view, host_keys): (View, bool),
     ) -> KeymapOutput {
         self.view = view;
@@ -233,7 +227,7 @@ impl VimState {
         if !inserting {
             self.escape_seq.reset();
         }
-        copy_selection(ui, id, text);
+        copy_selection(ui, id, editing.buf());
         let keys = keys::take(ui, inserting, &mut self.escape_seq, &self.options);
         if keys.is_empty() {
             return KeymapOutput::default();
@@ -252,20 +246,7 @@ impl VimState {
             }
         }
 
-        // An edit made outside Vim since the last key (e.g., a whole Insert session): one undo point.
-        if let Some(known) = self.known_text.take()
-            && known != *text
-        {
-            self.history.record(known, self.cursor);
-        }
-
-        let mut exec = exec::Exec {
-            buf: Buffer::new(text),
-            history: std::mem::take(&mut self.history),
-            ctx: ctx.clone(),
-            output: KeymapOutput::default(),
-            edits: 0,
-        };
+        let mut exec = exec::Exec::new(editing, ctx.clone());
         for key in keys {
             let leader = key == VimKey::Char(' ')
                 && self.pending.is_empty()
@@ -283,14 +264,8 @@ impl VimState {
             self.feed(key, &mut exec);
         }
 
-        if exec.output.changed {
-            *text = exec.buf.text();
-        }
-        self.history = exec.history;
-        self.known_text = Some(text.clone());
-
-        self.cursor = self.cursor.min(exec.buf.len());
-        let range = self.selection(&exec.buf);
+        self.cursor = self.cursor.min(exec.buf().len());
+        let range = self.selection(exec.buf());
         state.cursor.set_char_range(Some(range));
         state.store(ctx, id);
         // e.g., `G` / `n`: the `TextEdit` only scrolls for moves it makes itself.
@@ -304,7 +279,7 @@ impl VimState {
     /// Selection to show in the `TextEdit` for the current mode.
     ///
     /// The `primary` end is on the cursor's side: the editor scrolls to it (e.g., `Vk` going up).
-    fn selection(&self, buf: &Buffer) -> CCursorRange {
+    fn selection(&self, buf: Buffer<'_>) -> CCursorRange {
         let (lo, hi) = (self.anchor.min(self.cursor), self.anchor.max(self.cursor));
         let cursor_first = self.cursor < self.anchor;
         let range = |start: usize, end: usize| {
@@ -323,7 +298,7 @@ impl VimState {
     }
 
     /// One key.
-    fn feed(&mut self, key: VimKey, exec: &mut exec::Exec) {
+    fn feed(&mut self, key: VimKey, exec: &mut exec::Exec<'_, '_>) {
         let in_command = self.prompt.is_none() && self.mode != Mode::Insert;
         // `q` ends a recording (and is not part of it).
         if in_command && self.pending.is_empty() && key == VimKey::Char('q') && self.repeat.recording.is_some() {
@@ -334,9 +309,7 @@ impl VimState {
             self.repeat.record_key(key);
         }
 
-        if self.prompt.is_some() {
-            self.feed_prompt(key, exec);
-        } else if self.mode == Mode::Insert {
+        if self.prompt.is_none() && self.mode == Mode::Insert {
             self.feed_insert(key, exec);
         } else {
             self.feed_command(key, exec);
@@ -347,8 +320,27 @@ impl VimState {
         }
     }
 
-    /// Normal / Visual mode.
-    fn feed_command(&mut self, key: VimKey, exec: &mut exec::Exec) {
+    /// Normal / Visual mode, and the prompts. What a command changes is one undo step, with what is typed after it if it
+    /// goes to Insert mode. e.g. `cwfoo<Esc>`
+    fn feed_command(&mut self, key: VimKey, exec: &mut exec::Exec<'_, '_>) {
+        let before = self.cursor;
+        exec.editing.begin_step(before);
+        if self.prompt.is_some() {
+            self.feed_prompt(key, exec);
+        } else {
+            self.run_command_key(key, exec);
+        }
+
+        if exec.editing.is_read_only() && (self.mode == Mode::Insert || exec.refused) {
+            if exec.refused {
+                self.cursor = before;
+            }
+            (self.mode, exec.refused) = (Mode::Normal, false);
+            self.message = Some("E21: Cannot make changes, 'modifiable' is off".to_owned());
+        }
+    }
+
+    fn run_command_key(&mut self, key: VimKey, exec: &mut exec::Exec<'_, '_>) {
         if key == VimKey::Esc {
             self.pending.clear();
             self.mode = Mode::Normal;
@@ -390,9 +382,9 @@ impl VimState {
     }
 
     /// Entering Insert mode starts capturing the typed text (for `.` and macros).
-    fn start_insert_capture(&mut self, mode_before: Mode, exec: &exec::Exec) {
+    fn start_insert_capture(&mut self, mode_before: Mode, exec: &exec::Exec<'_, '_>) {
         if self.mode == Mode::Insert && mode_before != Mode::Insert {
-            self.repeat.insert_start = Some(exec.buf.text());
+            self.repeat.insert_start = Some(exec.buf().text.to_owned());
         }
     }
 }
@@ -411,15 +403,12 @@ const fn host_owned(pending: &[VimKey], key: VimKey) -> bool {
 /// `Ctrl+C` with a selection (Visual mode, or one made with the mouse) copies it, as VSCodeVim's
 /// `overrideCopy`; it still leaves the mode as `Esc` does (see [`keys::take`]). Without one it is only
 /// that `Esc`.
-fn copy_selection(ui: &egui::Ui, id: egui::Id, text: &str) {
+fn copy_selection(ui: &egui::Ui, id: egui::Id, buf: Buffer<'_>) {
     if !ui.input(|i| i.events.iter().any(|event| matches!(event, egui::Event::Copy))) {
         return;
     }
-    let Some(range) = egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range()) else {
-        return;
-    };
-    let (a, b) = (range.primary.index.0, range.secondary.index.0);
-    if let Some(selected) = crate::editor::edit_ops::selected_text(text, &(a.min(b)..a.max(b))) {
+    let selected = crate::editor::cursor::selection(ui.ctx(), id).map(|range| buf.slice(range));
+    if let Some(selected) = selected.filter(|selected| !selected.is_empty()) {
         ui.ctx().copy_text(selected.to_owned());
     }
 }
@@ -438,17 +427,11 @@ mod tests {
         assert!(!host_owned(&[VimKey::Char('3'), VimKey::Char('g')], VimKey::Char('t')), "`3gt` is Vim's");
     }
 
-    fn exec(text: &str) -> exec::Exec {
-        exec::Exec {
-            buf: Buffer::new(text),
-            history: History::default(),
-            ctx: egui::Context::default(),
-            output: KeymapOutput::default(),
-            edits: 0,
-        }
+    fn exec(text: &str) -> exec::Exec<'static, 'static> {
+        exec::Exec::of(text)
     }
 
-    fn feed_str(vim: &mut VimState, exec: &mut exec::Exec, keys: &str) {
+    fn feed_str(vim: &mut VimState, exec: &mut exec::Exec<'_, '_>, keys: &str) {
         for c in keys.chars() {
             let key = match c {
                 '\n' => VimKey::Enter,
@@ -460,8 +443,8 @@ mod tests {
     }
 
     /// Simulates typing in Insert mode (done by the `TextEdit`, not by Vim).
-    fn type_text(vim: &mut VimState, exec: &mut exec::Exec, text: &str) {
-        exec.buf.replace(vim.cursor..vim.cursor, text);
+    fn type_text(vim: &mut VimState, exec: &mut exec::Exec<'_, '_>, text: &str) {
+        exec.editing.replace(vim.cursor..vim.cursor, text);
         vim.cursor += text.chars().count();
     }
 
@@ -471,7 +454,7 @@ mod tests {
         let mut vim = VimState { mode: Mode::Insert, cursor: 3, ..VimState::default() };
         let mut exec = exec("foj");
         vim.feed(VimKey::SequenceEsc('k'), &mut exec);
-        assert_eq!(exec.buf.text(), "fo");
+        assert_eq!(exec.text(), "fo");
         assert_eq!(vim.mode, Mode::Normal);
         assert_eq!(vim.cursor, 1); // steps back onto `o`, like Vim
     }
@@ -513,16 +496,16 @@ mod tests {
         let mut vim = VimState::default();
         let mut exec = exec("a\nb\nc\nd");
         feed_str(&mut vim, &mut exec, "dddddd");
-        assert_eq!(exec.buf.text(), "d");
+        assert_eq!(exec.text(), "d");
 
         feed_str(&mut vim, &mut exec, "uuu");
-        assert_eq!(exec.buf.text(), "a\nb\nc\nd");
+        assert_eq!(exec.text(), "a\nb\nc\nd");
         feed_str(&mut vim, &mut exec, "u"); // nothing older
-        assert_eq!(exec.buf.text(), "a\nb\nc\nd");
+        assert_eq!(exec.text(), "a\nb\nc\nd");
 
         for expected in ["b\nc\nd", "c\nd", "d"] {
             vim.feed(VimKey::Ctrl('r'), &mut exec);
-            assert_eq!(exec.buf.text(), expected);
+            assert_eq!(exec.text(), expected);
         }
     }
 
@@ -533,10 +516,10 @@ mod tests {
         feed_str(&mut vim, &mut exec, "cw");
         type_text(&mut vim, &mut exec, "X");
         feed_str(&mut vim, &mut exec, "\u{1b}w.");
-        assert_eq!(exec.buf.text(), "X X c");
+        assert_eq!(exec.text(), "X X c");
 
         feed_str(&mut vim, &mut exec, "0x.");
-        assert_eq!(exec.buf.text(), "X c");
+        assert_eq!(exec.text(), "X c");
     }
 
     #[test]
@@ -546,7 +529,7 @@ mod tests {
         feed_str(&mut vim, &mut exec, "qaA");
         type_text(&mut vim, &mut exec, ";");
         feed_str(&mut vim, &mut exec, "\u{1b}jq2@a");
-        assert_eq!(exec.buf.text(), "1;\n2;\n3;");
+        assert_eq!(exec.text(), "1;\n2;\n3;");
     }
 
     #[test]
@@ -554,12 +537,12 @@ mod tests {
         let mut vim = VimState::default();
         let mut exec = exec("one\ntwo");
         feed_str(&mut vim, &mut exec, "\"ayyjma\"ap");
-        assert_eq!(exec.buf.text(), "one\ntwo\none");
+        assert_eq!(exec.text(), "one\ntwo\none");
         feed_str(&mut vim, &mut exec, "gg'a");
         assert_eq!(vim.cursor, 4);
 
         feed_str(&mut vim, &mut exec, "ggvlU");
-        assert_eq!(exec.buf.text(), "ONe\ntwo\none");
+        assert_eq!(exec.text(), "ONe\ntwo\none");
         feed_str(&mut vim, &mut exec, "v\u{1b}");
         assert_eq!(vim.mode, Mode::Normal);
     }
@@ -569,9 +552,9 @@ mod tests {
         let mut vim = VimState::default();
         let mut exec = exec("b a\na a\nc");
         feed_str(&mut vim, &mut exec, ":%s/a/x/g\n");
-        assert_eq!(exec.buf.text(), "b x\nx x\nc");
+        assert_eq!(exec.text(), "b x\nx x\nc");
         feed_str(&mut vim, &mut exec, ":sort\n");
-        assert_eq!(exec.buf.text(), "b x\nc\nx x");
+        assert_eq!(exec.text(), "b x\nc\nx x");
     }
 
     #[test]
@@ -580,6 +563,38 @@ mod tests {
         let mut exec = exec("0.5 animmotion");
         vim.feed(VimKey::Char('K'), &mut exec);
         assert!(exec.output.show_hover);
-        assert!(!exec.output.changed);
+        assert!(!exec.editing.is_changed());
+    }
+    /// Everything typed in one Insert session is undone at once, with the command that started it.
+    #[test]
+    fn an_insert_session_is_one_step() {
+        let mut vim = VimState::default();
+        let mut exec = exec("a b");
+        feed_str(&mut vim, &mut exec, "cw");
+        type_text(&mut vim, &mut exec, "X");
+        type_text(&mut vim, &mut exec, "Y");
+        feed_str(&mut vim, &mut exec, "\u{1b}x");
+        assert_eq!(exec.text(), "X b");
+        feed_str(&mut vim, &mut exec, "u");
+        assert_eq!(exec.text(), "XY b", "`x`");
+        feed_str(&mut vim, &mut exec, "u");
+        assert_eq!((exec.text(), vim.cursor), ("a b", 0), "`cwXY`");
+    }
+
+    /// As Vim's `nomodifiable`: moving and copying go on, what would change the text says why not.
+    #[test]
+    fn a_read_only_text_is_not_changed() {
+        let mut vim = VimState::default();
+        let mut exec = exec("one two");
+        let mut editing = Editing::of("one two").read_only();
+        exec.editing = Box::leak(Box::new(std::mem::replace(&mut editing, Editing::of(""))));
+        for keys in ["dw", "x", "i", "o", "p", "u", "vd", ":s/o/0/\n"] {
+            feed_str(&mut vim, &mut exec, "0w");
+            feed_str(&mut vim, &mut exec, keys);
+            assert_eq!((exec.text(), vim.mode, vim.cursor), ("one two", Mode::Normal, 4), "{keys}");
+            assert!(vim.status().text.starts_with("E21"), "{keys}: {}", vim.status().text);
+        }
+        feed_str(&mut vim, &mut exec, "yiw0");
+        assert_eq!(vim.cursor, 0);
     }
 }

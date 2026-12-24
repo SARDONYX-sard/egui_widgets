@@ -1,10 +1,9 @@
 //! What an editor keeps between frames, per document.
 
-use egui::text::CCursorRange;
-
-use super::layout;
+use super::{area::AreaState, cursor::Selection, layout::LineCache};
 use crate::{
     Indent, Keymap, KeymapState, Language,
+    document::{Buffer, Document},
     keymap::View,
     popups::{
         completion::CompletionPopup, find::FindBar, hover::HoverPopup, palette, palette::Palette,
@@ -32,19 +31,15 @@ pub struct CodeEditorState {
     pub(crate) view: View,
     /// The editor had the keyboard focus last frame.
     pub(crate) had_focus: bool,
-    pub(crate) layout: layout::LayoutCache,
-    /// The minimap's bars, of the last layout. See [`super::minimap`].
-    pub(crate) minimap: Option<super::minimap::Bars>,
+    /// The lines of the text, and its undo history.
+    pub(crate) document: Document,
+    pub(crate) lines: LineCache,
+    pub(crate) area: AreaState,
     /// The symbol the right-click menu was opened on (the pointer moves while it is open), and the
     /// document of its definition, asked once when it opened. e.g. `(12:5, "#0106")`
     pub(crate) menu_target: Option<(LinePos, String)>,
-    /// The selection (char range) when the right-click menu opened: its Copy and Cut act on it. The
-    /// editor has no cursor while the menu has the keyboard.
+    /// The selection (char range) when the right-click menu opened: its Copy and Cut act on it.
     pub(crate) menu_selection: std::ops::Range<usize>,
-    /// The selection the right button was pressed on, while that button is down.
-    pub(crate) held_selection: Option<CCursorRange>,
-    /// The text of a read-only editor, to undo what the keymaps do to it.
-    pub(crate) read_only_text: String,
     /// What one level of indentation is, for the status bar (drawn before the editor).
     pub(crate) indent: Indent,
     /// The Vim key that waits for another, and since when.
@@ -54,8 +49,8 @@ pub struct CodeEditorState {
     /// What the host shows in their place: e.g. the patch editor, the problems of a whole work. See
     /// [`Self::set_status_problems`].
     pub(crate) host_problems: Option<(usize, usize)>,
-    /// The cursor and how many chars are selected, for the status bar (drawn before the editor).
-    pub(crate) status_cursor: Option<(LinePos, usize)>,
+    /// For the status bar (drawn before the editor).
+    pub(crate) status_cursor: Option<crate::views::status::StatusCursor>,
     /// The menu's Paste asked the OS for the clipboard, at this time (seconds). The text arrives as
     /// an event in a later frame.
     pub(crate) pending_paste: Option<f64>,
@@ -75,20 +70,20 @@ impl CodeEditorState {
         &mut self,
         ctx: &egui::Context,
         id: egui::Id,
-        text: &str,
+        buf: Buffer<'_>,
         language: &dyn Language,
         triggers: palette::Triggers,
     ) {
         if triggers.find {
-            self.find.open_find(ctx, id, text);
+            self.find.open_find(ctx, id, buf);
         } else if triggers.go_to_line {
             self.find.open_go_to_line(ctx, id);
         }
         if triggers.quick_fix
-            && let Some(range) = egui::TextEdit::load_state(ctx, id).and_then(|state| state.cursor.char_range())
+            && let Some(selection) = Selection::load(ctx, id)
         {
-            let pos = LinePos::from_char_index(text, range.primary.index.0);
-            self.quick_fix.open(language.quick_fixes(text, pos.line, pos.column));
+            let pos = buf.pos(selection.head);
+            self.quick_fix.open(language.quick_fixes(buf.text, pos.line, pos.column));
         }
     }
 
@@ -100,3 +95,9 @@ impl CodeEditorState {
         }
     }
 }
+
+/// A host may show the editor in a window of its own thread (egui's deferred viewports).
+const _: () = {
+    const fn is_send<T: Send>() {}
+    is_send::<CodeEditorState>();
+};

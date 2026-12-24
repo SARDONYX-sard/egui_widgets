@@ -1,6 +1,6 @@
 //! Tracks the pointer and draws the hover popup. The state and its content are in [`crate::popups::hover`].
 
-use egui::{Galley, Pos2, Rect, text::CCursor};
+use egui::{Pos2, Rect};
 
 use crate::popups::hover::{
     Content, HOVER_DELAY, HoverCtx, HoverPopup, Open, POPUP_MARGIN, SCROLL_STEP, content, max_height,
@@ -67,7 +67,7 @@ impl HoverPopup {
 
     /// Opens the popup for the char at `index` right away (e.g., Vim `K` at the cursor).
     pub(crate) fn open_at(&mut self, index: usize, ctx: &HoverCtx<'_>) {
-        let anchor = char_rect(ctx.galley, ctx.galley_pos, index);
+        let anchor = ctx.placed.char_rect(ctx.buf, index);
         self.open = content(index, ctx).map(|content| Open::new(index, anchor, content, true));
     }
 
@@ -88,7 +88,7 @@ impl HoverPopup {
             .is_some_and(|rect| pointer.is_some_and(|p| rect.expand(POPUP_MARGIN).contains(p)));
 
         // `hover_pos` is `None` while the pointer is over the popup (it is on a higher layer).
-        let target = ctx.response.hover_pos().and_then(|p| char_at(ctx.galley, ctx.galley_pos, p));
+        let target = ctx.response.hover_pos().and_then(|p| char_at(ctx, p));
 
         let pinned = self.open.as_ref().is_some_and(|o| o.pinned);
         match target {
@@ -104,7 +104,7 @@ impl HoverPopup {
 
         if let Some(open) = &mut self.open {
             // Re-anchor every frame so the popup follows its char when the text scrolls.
-            open.anchor = char_rect(ctx.galley, ctx.galley_pos, open.index);
+            open.anchor = ctx.placed.char_rect(ctx.buf, open.index);
             open.rect = Some(show(ui.ctx(), ctx.id, open, max_height(ctx.response.rect.height())));
         }
     }
@@ -138,7 +138,7 @@ impl HoverPopup {
             // Same text for the next char of the same word: keep the popup where it is.
             Some(new) if self.open.as_ref().is_some_and(|o| o.content == new) => {}
             Some(content) => {
-                let anchor = char_rect(ctx.galley, ctx.galley_pos, index);
+                let anchor = ctx.placed.char_rect(ctx.buf, index);
                 self.open = Some(Open::new(index, anchor, content, false));
             }
             None => self.open = None,
@@ -277,17 +277,12 @@ fn hold_keyboard(ui: &egui::Ui, widget: &egui::Response) {
 }
 
 /// Char index under `pointer`, or `None` in the empty area right of a line.
-fn char_at(galley: &Galley, galley_pos: Pos2, pointer: Pos2) -> Option<usize> {
-    let cursor = galley.cursor_from_pos(pointer - galley_pos);
-    let glyph = galley.pos_from_cursor(cursor).translate(galley_pos.to_vec2());
-    let near_glyph =
-        (pointer.x - glyph.left()).abs() <= 40.0 && glyph.expand2(egui::vec2(0.0, 2.0)).y_range().contains(pointer.y);
-    near_glyph.then_some(cursor.index.0)
-}
-
-/// Screen rect of the char at `index` (zero width, row height).
-fn char_rect(galley: &Galley, galley_pos: Pos2, index: usize) -> Rect {
-    galley.pos_from_cursor(CCursor::new(index)).translate(galley_pos.to_vec2())
+fn char_at(ctx: &HoverCtx<'_>, pointer: Pos2) -> Option<usize> {
+    let index = ctx.placed.char_at(ctx.buf, pointer);
+    let char_rect = ctx.placed.char_rect(ctx.buf, index);
+    let near = (pointer.x - char_rect.left()).abs() <= 40.0
+        && char_rect.expand2(egui::vec2(0.0, 2.0)).y_range().contains(pointer.y);
+    near.then_some(index)
 }
 
 #[cfg(test)]

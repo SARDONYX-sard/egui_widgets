@@ -78,41 +78,49 @@ impl Matcher {
         found
     }
 
-    /// `text` with its matches replaced by `with`, and how many were: all of them, or only the one
-    /// starting at char `only`. A regex's `with` may name its groups (`$1`, `${name}`); text's is
-    /// taken as it is.
+    /// `text` with all its matches replaced by `with`, and how many were. A regex's `with` may name its
+    /// groups (`$1`, `${name}`); text's is taken as it is.
     ///
-    /// e.g. `"a1 b2"`, regex `([a-z])(\d)`, `with` `$2$1` -> `("1a 2b", 2)`; `only` 3 -> `("a1 2b", 1)`
-    pub(crate) fn replace(&self, text: &str, with: &str, only: Option<usize>) -> (String, usize) {
+    /// e.g. `"a1 b2"`, regex `([a-z])(\d)`, `with` `$2$1` -> `("1a 2b", 2)`
+    pub(crate) fn replace_all(&self, text: &str, with: &str) -> (String, usize) {
         let mut out = String::with_capacity(text.len());
-        let (mut copied, mut count) = (0, 0);
-        // As in `find_all`: the byte offsets go up, the char offsets are counted along.
-        let (mut chars, mut char_at) = (text.char_indices().map(|(byte, _)| byte).peekable(), 0);
+        let (mut copied, mut count) = (0, 0_usize);
         for captures in self.regex.captures_iter(text) {
             let Some(found) = captures.get(0).filter(|found| !found.is_empty()) else { continue };
-            while chars.next_if(|&at| at < found.start()).is_some() {
-                char_at += 1;
-            }
-            if only.is_some_and(|only| only != char_at) {
-                continue;
-            }
-            out.push_str(&text[copied..found.start()]);
-            if self.source.2 {
-                captures.expand(with, &mut out);
-            } else {
-                out.push_str(with);
-            }
+            out.push_str(text.get(copied..found.start()).unwrap_or_default());
+            self.expand(&captures, with, &mut out);
             copied = found.end();
-            count += 1;
+            count = count.saturating_add(1);
         }
-        out.push_str(&text[copied..]);
+        out.push_str(text.get(copied..).unwrap_or_default());
         (out, count)
     }
 
-    /// [`Self::find_all`] of a text held as chars (the Vim buffer).
-    #[cfg_attr(not(feature = "vim"), allow(dead_code, reason = "the Vim buffer's only"))]
-    pub(crate) fn find_all_chars(&self, chars: &[char]) -> Vec<Range<usize>> {
-        self.find_all(&chars.iter().collect::<String>())
+    /// What the match starting at the byte `at` of `text` is replaced by: see [`Self::replace_all`].
+    pub(crate) fn replacement(&self, text: &str, at: usize, with: &str) -> Option<String> {
+        let captures = self.regex.captures_at(text, at)?;
+        captures.get(0).filter(|found| found.start() == at && !found.is_empty())?;
+        let mut out = String::new();
+        self.expand(&captures, with, &mut out);
+        Some(out)
+    }
+
+    fn expand(&self, captures: &regex::Captures<'_>, with: &str, out: &mut String) {
+        if self.source.2 {
+            captures.expand(with, out);
+        } else {
+            out.push_str(with);
+        }
+    }
+
+    /// The bytes of all (non-overlapping, non-empty) matches in `text`: see [`Self::find_all`].
+    pub(crate) fn byte_ranges<'t>(&'t self, text: &'t str) -> impl Iterator<Item = Range<usize>> + 't {
+        self.regex.find_iter(text).filter(|found| !found.is_empty()).map(|found| found.range())
+    }
+
+    /// Does it find what `other` does?
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.source == other.source
     }
 }
 
@@ -165,15 +173,15 @@ mod tests {
         }
     }
 
-    /// All, or the one at a char (after a multibyte char); a regex's groups; text taken as it is.
+    /// All, or the one at a byte (after a multibyte char); a regex's groups; text taken as it is.
     #[test]
     fn matches_are_replaced() {
         let regex = Matcher::with_options(r"([a-z])(\d)", false, true).unwrap();
-        assert_eq!(regex.replace("a1 b2", "$2$1", None), ("1a 2b".to_owned(), 2));
-        assert_eq!(regex.replace("é1 b2", "$2$1", Some(3)), ("é1 2b".to_owned(), 1));
-        assert_eq!(regex.replace("a1", "x", Some(5)), ("a1".to_owned(), 0), "none there");
+        assert_eq!(regex.replace_all("a1 b2", "$2$1"), ("1a 2b".to_owned(), 2));
+        assert_eq!(regex.replacement("é1 b2", 4, "$2$1").as_deref(), Some("2b"));
+        assert_eq!(regex.replacement("a1", 1, "x"), None, "none there");
         let text = Matcher::new("a").unwrap();
-        assert_eq!(text.replace("a b a", "$1", None), ("$1 b $1".to_owned(), 2));
+        assert_eq!(text.replace_all("a b a", "$1"), ("$1 b $1".to_owned(), 2));
     }
 
     #[test]

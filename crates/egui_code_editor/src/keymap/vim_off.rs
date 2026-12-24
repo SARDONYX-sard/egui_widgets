@@ -10,8 +10,13 @@
     reason = "the API of `vim/`, as it is, doing nothing"
 )]
 
+use std::ops::Range;
+
 use super::{KeymapOutput, StatusLine, StatusMode, View};
-use crate::search::Matcher;
+use crate::{
+    document::{Buffer, Editing},
+    search::Matcher,
+};
 
 pub(crate) mod which_key {
     //! What a which-key list waits on: nothing without Vim.
@@ -105,7 +110,7 @@ impl VimState {
         StatusLine { mode: StatusMode::Insert, text: String::new() }
     }
 
-    pub(crate) fn block_cursor(&self, _current: Option<usize>, _text: &str) -> Option<usize> {
+    pub(crate) fn block_cursor(&self, _current: Option<usize>, _buf: Buffer<'_>) -> Option<usize> {
         None
     }
 
@@ -113,12 +118,18 @@ impl VimState {
         None
     }
 
-    pub(crate) fn block_ranges(&self, _text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+    pub(crate) fn block_ranges(&self, _buf: Buffer<'_>, _lines: Range<usize>) -> Option<Vec<Range<usize>>> {
         None
     }
 
-    pub(super) fn handle(&mut self, ui: &egui::Ui, id: egui::Id, text: &mut String, _: (View, bool)) -> KeymapOutput {
-        let _ = (ui, id, text);
+    pub(super) fn handle(
+        &mut self,
+        ui: &egui::Ui,
+        id: egui::Id,
+        editing: &mut Editing<'_>,
+        _: (View, bool),
+    ) -> KeymapOutput {
+        let _ = (ui, id, editing);
         KeymapOutput::default()
     }
 }

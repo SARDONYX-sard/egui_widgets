@@ -1,4 +1,4 @@
-//! Conversions between the three ways the editor talks about a position:
+//! The three ways the editor talks about a position, and conversions between them:
 //!
 //! - **char index** into the whole text: what egui's `CCursor` uses
 //! - **line + column** (both 0-based, column in chars): what [`crate::Language`] methods use
@@ -14,20 +14,6 @@ pub struct LinePos {
 }
 
 impl LinePos {
-    /// Char index -> line/column. Indices past the end clamp to the end.
-    pub(crate) fn from_char_index(text: &str, index: usize) -> Self {
-        let mut pos = Self { line: 0, column: 0 };
-        for c in text.chars().take(index) {
-            if c == '\n' {
-                pos.line += 1;
-                pos.column = 0;
-            } else {
-                pos.column += 1;
-            }
-        }
-        pos
-    }
-
     /// Line/column -> char index. A column past the line end clamps to the line end.
     pub fn to_char_index(self, text: &str) -> usize {
         let mut index = 0;
@@ -52,10 +38,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_trip() {
+    fn a_position_as_an_index() {
         let text = "ab\n␀c";
-        let pos = LinePos::from_char_index(text, 4);
-        assert_eq!(pos, LinePos { line: 1, column: 1 });
+        let pos = LinePos { line: 1, column: 1 };
         assert_eq!(pos.to_char_index(text), 4);
         assert_eq!(char_to_byte(text, 4), 6);
     }

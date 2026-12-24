@@ -1,8 +1,9 @@
 //! The right-click menu, and what it and `Ctrl+click` navigate to.
 
-use super::{Navigation, cursor::set_selection, edit_ops, state::CodeEditorState};
+use super::{Navigation, cursor::set_selection, state::CodeEditorState};
 use crate::{
     EditorLabels, Language,
+    document::Editing,
     popups::{
         context_menu,
         context_menu::{MenuAction, MenuContext},
@@ -32,8 +33,7 @@ pub(crate) fn resolve_navigation<'a>(
 }
 
 /// The right-click menu. `menu_target` and `menu_selection` remember the symbol under the pointer
-/// and the selection when it opened: once it is open, the editor has no cursor (the menu has the
-/// keyboard), so Copy would find nothing selected.
+/// and the selection when it opened: Copy and Cut act on that one.
 pub(crate) fn context_menu(
     response: &egui::Response,
     language: &dyn Language,
@@ -61,42 +61,40 @@ pub(crate) fn context_menu(
     action
 }
 
-/// Carries out the editing items of the menu. Returns whether the text changed.
+/// Carries out the editing items of the menu.
 pub(crate) fn run_menu_action(
     action: Option<MenuAction>,
     ui: &egui::Ui,
     id: egui::Id,
     state: &mut CodeEditorState,
-    text: &mut String,
+    editing: &mut Editing<'_>,
     selection: &std::ops::Range<usize>,
     response: &egui::Response,
-) -> bool {
-    let Some(action) = action else { return false };
+) {
+    let Some(action) = action else { return };
     let ctx = ui.ctx();
-    let mut changed = false;
     match action {
         MenuAction::Copy | MenuAction::Cut => {
-            if let Some(selected) = edit_ops::selected_text(text, selection) {
-                ctx.copy_text(selected.to_owned());
+            if !selection.is_empty() {
+                ctx.copy_text(editing.buf().slice(selection.clone()).to_owned());
             }
             if action == MenuAction::Cut {
-                let at = edit_ops::replace_chars(text, selection, "");
+                editing.begin_step(selection.end);
+                let at = editing.replace(selection.clone(), "");
                 set_selection(ctx, id, at..at);
-                changed = true;
             }
         }
         MenuAction::Paste => {
-            // Reading the clipboard is asynjiffus: see `take_requested_paste`.
+            // Reading the clipboard is asynchronous: see `take_requested_paste`.
             state.pending_paste = Some(ui.input(|i| i.time));
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         }
-        MenuAction::SelectAll => set_selection(ctx, id, 0..text.chars().count()),
+        MenuAction::SelectAll => set_selection(ctx, id, 0..editing.buf().len()),
         MenuAction::CommandPalette => {
             palette::ui::open(&mut state.palette, ui, id);
-            return false;
+            return;
         }
-        MenuAction::Navigate { .. } => return false,
+        MenuAction::Navigate { .. } => return,
     }
     response.request_focus();
-    changed
 }

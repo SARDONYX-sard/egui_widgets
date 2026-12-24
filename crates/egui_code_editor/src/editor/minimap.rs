@@ -12,117 +12,89 @@
 //!
 //! Each row is [`ROW`] points tall, its glyphs shrunk as much, a run of one color a bar. A text
 //! taller than the view in the minimap scrolls in it, as the text does: at the top together, at the
-//! bottom together. Only the rows in it are drawn.
+//! bottom together. Only the rows in it are drawn, and read.
 
-use egui::{Galley, Pos2, Rect, Sense};
+use egui::{Rect, Sense, epaint::text::ByteRangeExt as _, text::LayoutJob};
+
+use super::{layout::Lines, placed::Placed};
 
 /// The height of a row in the minimap, in points.
 const ROW: f32 = 2.0;
 /// The share of a row's height its bars take: a gap between rows.
 const BAR: f32 = 0.75;
+/// How many columns a tab takes, as it is drawn.
+const TAB_COLUMNS: f32 = 4.0;
 
-/// The bars of each row of a layout: read once per layout (the glyphs do not tell their color, the
-/// layout's sections do, along its text).
-#[derive(Debug, Default)]
-pub(crate) struct Bars {
-    /// The layout they are of, by the address of its job: another one, they are read again. Not the
-    /// galley's address: egui copies the galley (not its job) to paint a selection, every frame
-    /// there is one.
-    of: usize,
-    rows: Vec<Vec<(f32, f32, egui::Color32)>>,
+/// A run of chars of one color, whitespace left out: from the column `left` to `right`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Bar {
+    left: f32,
+    right: f32,
+    color: egui::Color32,
 }
 
-impl Bars {
-    /// The bars of `galley`: of each row, each run of glyphs of one color `(left, right, color)`,
-    /// whitespace left out.
-    fn of(galley: &Galley) -> Self {
-        let sections = &galley.job.sections;
-        let mut chars = galley.job.text.char_indices();
-        let mut section = 0;
-        let mut color_at = |byte: usize| {
-            while sections.get(section).is_some_and(|it| it.byte_range.end <= egui::text::ByteIndex(byte)) {
-                section += 1;
+/// The bars of a line.
+pub(crate) fn bars_of(line: &LayoutJob) -> Vec<Bar> {
+    let mut bars = Vec::new();
+    let mut left = 0.0;
+    for section in &line.sections {
+        let color = section.format.color;
+        let mut joined = false;
+        for c in section.byte_range.slice(&line.text).chars() {
+            let right = left + if c == '\t' { TAB_COLUMNS } else { f32::from(u8::from(!c.is_ascii())) + 1.0 };
+            match bars.last_mut() {
+                _ if c.is_whitespace() => joined = false,
+                Some(Bar { right: end, .. }) if joined => *end = right,
+                _ => {
+                    bars.push(Bar { left, right, color });
+                    joined = true;
+                }
             }
-            sections.get(section).map(|it| it.format.color)
-        };
-        let rows = galley
-            .rows
-            .iter()
-            .map(|row| {
-                let mut bars: Vec<(f32, f32, egui::Color32)> = Vec::new();
-                let mut joined = false;
-                for glyph in &row.glyphs {
-                    let color = chars.next().and_then(|(byte, _)| color_at(byte));
-                    let (left, right) = (glyph.pos.x, glyph.pos.x + glyph.advance_width);
-                    match (color, bars.last_mut()) {
-                        _ if glyph.chr.is_whitespace() => joined = false,
-                        (Some(color), Some(last)) if joined && last.2 == color => last.1 = right,
-                        (Some(color), _) => {
-                            bars.push((left, right, color));
-                            joined = true;
-                        }
-                        (None, _) => joined = false,
-                    }
-                }
-                if row.ends_with_newline {
-                    chars.next();
-                }
-                bars
-            })
-            .collect();
-        Self { of: layout_of(galley), rows }
+            left = right;
+        }
     }
-}
-
-/// What [`Bars::of`] says which layout it is of. See there.
-fn layout_of(galley: &Galley) -> usize {
-    std::sync::Arc::as_ptr(&galley.job) as usize
+    bars
 }
 
 /// Draws the minimap at the right of `view` (the editor's part on screen), `width` wide, for the
-/// text laid out in `galley` at `galley_pos`. A press or a drag on it scrolls the text there.
-/// `bars`: kept from one frame to the next.
+/// text at `placed`. A press or a drag on it scrolls the text there.
 pub(crate) fn show(
     ui: &egui::Ui,
-    (id, bars): (egui::Id, &mut Option<Bars>),
-    (galley, galley_pos): (&Galley, Pos2),
+    id: egui::Id,
+    (placed, lines): (&Placed, &mut Lines<'_>),
     (view, width): (Rect, f32),
 ) {
-    let Some(row_height) = galley.rows.first().map(|row| row.rect().height()).filter(|height| *height > 0.0) else {
-        return;
-    };
+    let row_height = placed.row_height().max(1.0);
     let scale = ROW / row_height;
     let rect = Rect::from_min_max(egui::pos2(view.right() - width, view.top()), view.max);
-    let map = Map::new(galley.rect.height(), view.height(), view.top() - galley_pos.y, scale);
+    let origin = placed.origin;
+    let map = Map::new(placed.height(), view.height(), view.top() - origin.y, scale);
 
     let response = ui.interact(rect, id.with("minimap"), Sense::click_and_drag());
     if let Some(pointer) = response.interact_pointer_pos().filter(|_| response.is_pointer_button_down_on()) {
         // The slider's middle at the pointer, at once: the minimap scrolls too as the text does, so
         // the place is found for both, not through where the minimap is now.
-        let top = galley_pos.y + map.scrolled_for(pointer.y - rect.top());
-        let target = Rect::from_x_y_ranges(galley_pos.x..=galley_pos.x + 1.0, top..=top + 1.0);
+        let top = origin.y + map.scrolled_for(pointer.y - rect.top());
+        let target = Rect::from_x_y_ranges(origin.x..=origin.x + 1.0, top..=top + 1.0);
         ui.scroll_to_rect_animation(target, Some(egui::Align::Min), super::decorations::instant());
     }
 
     let painter = ui.painter_at(rect);
     let visuals = ui.visuals();
     painter.rect_filled(rect, 0.0, visuals.extreme_bg_color.gamma_multiply(0.6));
-    if bars.as_ref().is_none_or(|bars| bars.of != layout_of(galley)) {
-        *bars = Some(Bars::of(galley));
-    }
-    let rows = bars.as_ref().map_or(&[][..], |bars| &bars.rows);
-    for (row, row_bars) in galley.rows.iter().zip(rows) {
-        let top = rect.top() + map.mini_y(row.pos.y);
-        if top + ROW < rect.top() || top > rect.bottom() {
-            continue;
-        }
-        let left = rect.left() + 4.0;
-        for &(start, end, color) in row_bars {
-            let bar = Rect::from_min_max(
-                egui::pos2(start.mul_add(scale, left), top),
-                egui::pos2(end.mul_add(scale, left), ROW.mul_add(BAR, top)),
+
+    let left = rect.left() + 4.0;
+    let column = placed.stack.font.glyph_width * scale;
+    let first = placed.line_at(origin.y + map.text_y(0.0));
+    let last = placed.line_at(origin.y + map.text_y(rect.height()));
+    for line in first..=last {
+        let top = rect.top() + map.mini_y(placed.line_top(line) - origin.y);
+        for bar in lines.bars(ui, line) {
+            let shape = Rect::from_min_max(
+                egui::pos2(bar.left.mul_add(column, left), top),
+                egui::pos2(bar.right.mul_add(column, left), ROW.mul_add(BAR, top)),
             );
-            painter.rect_filled(bar.intersect(rect), 0.0, color.gamma_multiply(0.8));
+            painter.rect_filled(shape.intersect(rect), 0.0, bar.color.gamma_multiply(0.8));
         }
     }
 
@@ -174,39 +146,29 @@ impl Map {
     fn mini_y(self, y: f32) -> f32 {
         y.mul_add(self.scale, -self.offset)
     }
+
+    /// The other way round: the text at `mini_y` of the minimap.
+    fn text_y(self, mini_y: f32) -> f32 {
+        (mini_y + self.offset) / self.scale
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// A bar per run of one color, the whitespace between left out; read along the layout's
-    /// sections, row by row.
+    /// A bar per run of one color, the whitespace between left out; a tab and a wide char take more
+    /// columns.
     #[test]
     fn bars_follow_the_colors() {
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let font = egui::FontId::monospace(10.0);
-            let mut job = egui::text::LayoutJob::default();
-            let (red, blue) = (egui::Color32::RED, egui::Color32::BLUE);
-            job.append("ab c", 0.0, egui::TextFormat::simple(font.clone(), red));
-            job.append(
-                "d
-ef",
-                0.0,
-                egui::TextFormat::simple(font, blue),
-            );
-            let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
-            let bars = Bars::of(&galley);
-            let colors: Vec<Vec<egui::Color32>> =
-                bars.rows.iter().map(|row| row.iter().map(|bar| bar.2).collect()).collect();
-            assert_eq!(colors, [vec![red, red, blue], vec![blue]], "`ab` `c` `d` / `ef`");
+        let font = egui::FontId::monospace(10.0);
+        let (red, blue) = (egui::Color32::RED, egui::Color32::BLUE);
+        let mut line = LayoutJob::default();
+        line.append("ab\tc", 0.0, egui::TextFormat::simple(font.clone(), red));
+        line.append("日d", 0.0, egui::TextFormat::simple(font, blue));
 
-            // What egui does to paint a selection: the same layout, not read again.
-            let copied = (*galley).clone();
-            assert_eq!(layout_of(&copied), bars.of, "a copy of the galley");
-        });
-        output.textures_delta.clear();
+        let bar = |left, right, color| Bar { left, right, color };
+        assert_eq!(bars_of(&line), [bar(0.0, 2.0, red), bar(6.0, 7.0, red), bar(7.0, 10.0, blue)]);
     }
 
     /// A long text scrolls in the minimap with the text: at the top and at the end together; a

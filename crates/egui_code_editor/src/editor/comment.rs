@@ -20,22 +20,20 @@ pub(crate) struct LineEdit {
     pub(crate) width: isize,
 }
 
-/// Toggles the comments of lines `first..=last` of `text`. `None`: nothing to toggle (all blank).
-pub(crate) fn toggle(text: &str, first: usize, last: usize, comment: Comment) -> Option<(String, Vec<LineEdit>)> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let last = last.min(lines.len().saturating_sub(1));
-    let range = first..=last;
-    let filled = || range.clone().filter(|&at| !lines[at].trim().is_empty());
-    filled().next()?; // all blank
-    let uncomment = filled().all(|at| commented(lines[at], comment));
-    let indent = filled().map(|at| indent_of(lines[at])).min().unwrap_or(0);
+/// Toggles the comments of `lines` (joined by `\n`). `None`: nothing to toggle (all blank). The lines of
+/// the edits are counted from the first of them.
+pub(crate) fn toggle(lines: &str, comment: Comment) -> Option<(String, Vec<LineEdit>)> {
+    let filled = || lines.split('\n').filter(|line| !line.trim().is_empty());
+    let indent = filled().map(indent_of).min()?; // none: all blank
+    let uncomment = filled().all(|line| commented(line, comment));
+
     let mut edits = Vec::new();
-    let mut out = String::with_capacity(text.len() + (last + 1 - first) * 8);
-    for (at, line) in lines.iter().enumerate() {
+    let mut out = String::with_capacity(lines.len());
+    for (at, line) in lines.split('\n').enumerate() {
         if at > 0 {
             out.push('\n');
         }
-        if !range.contains(&at) || line.trim().is_empty() {
+        if line.trim().is_empty() {
             out.push_str(line);
             continue;
         }
@@ -106,28 +104,28 @@ mod tests {
 
     #[test]
     fn lines_are_commented_at_the_least_indent_and_back() {
-        let text = "  a\n\n    b\nc";
-        let (commented, edits) = toggle(text, 0, 2, SLASHES).unwrap();
-        assert_eq!(commented, "  // a\n\n  //   b\nc");
+        let text = "  a\n\n    b";
+        let (commented, edits) = toggle(text, SLASHES).unwrap();
+        assert_eq!(commented, "  // a\n\n  //   b");
         assert_eq!(edits.len(), 2, "the blank line is left");
         assert_eq!(follow(2, 4, &edits), 7);
-        let (back, _) = toggle(&commented, 0, 2, SLASHES).unwrap();
+        let (back, _) = toggle(&commented, SLASHES).unwrap();
         assert_eq!(back, text);
     }
 
     #[test]
     fn some_not_commented_are_all_commented() {
-        let (out, _) = toggle("// a\nb", 0, 1, SLASHES).unwrap();
+        let (out, _) = toggle("// a\nb", SLASHES).unwrap();
         assert_eq!(out, "// // a\n// b");
-        assert_eq!(toggle("\n  \n", 0, 2, SLASHES), None, "all blank");
+        assert_eq!(toggle("\n  \n", SLASHES), None, "all blank");
     }
 
     #[test]
     fn xml_lines_are_wrapped() {
         let text = "\t<a/>\n\t<b/>";
-        let (out, _) = toggle(text, 0, 1, XML).unwrap();
+        let (out, _) = toggle(text, XML).unwrap();
         assert_eq!(out, "\t<!-- <a/> -->\n\t<!-- <b/> -->");
-        assert_eq!(toggle(&out, 0, 1, XML).unwrap().0, text);
-        assert_eq!(toggle("<!--a-->", 0, 0, XML).unwrap().0, "a", "without the spaces too");
+        assert_eq!(toggle(&out, XML).unwrap().0, text);
+        assert_eq!(toggle("<!--a-->", XML).unwrap().0, "a", "without the spaces too");
     }
 }

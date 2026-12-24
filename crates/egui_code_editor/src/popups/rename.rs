@@ -19,7 +19,7 @@ use egui::{
     text::{CCursor, CCursorRange},
 };
 
-use crate::{DocumentEdit, Language, text_pos::LinePos};
+use crate::{DocumentEdit, Language, document::Buffer, editor::placed::Placed, text_pos::LinePos};
 
 /// The box while it is open.
 #[derive(Debug)]
@@ -42,11 +42,10 @@ pub(crate) struct RenameBox {
 }
 
 impl RenameBox {
-    /// Opens on the symbol at `at` of `text`, if the language can rename it. Returns whether it did.
-    pub(crate) fn open(&mut self, language: &dyn Language, text: &str, at: LinePos) -> bool {
-        let Some(columns) = language.prepare_rename(text, at.line, at.column) else { return false };
-        let line = text.split('\n').nth(at.line).unwrap_or_default();
-        let name = line.chars().skip(columns.start).take(columns.len()).collect();
+    /// Opens on the symbol at `at`, if the language can rename it. Returns whether it did.
+    pub(crate) fn open(&mut self, language: &dyn Language, buf: Buffer<'_>, at: LinePos) -> bool {
+        let Some(columns) = language.prepare_rename(buf.text, at.line, at.column) else { return false };
+        let name = buf.line(at.line).chars().skip(columns.start).take(columns.len()).collect();
         self.open = Some(Open { at, columns, name, error: None, first_frame: true });
         true
     }
@@ -56,12 +55,11 @@ impl RenameBox {
         &mut self,
         ui: &egui::Ui,
         id: egui::Id,
-        (language, text): (&'a dyn Language, &str),
-        (galley, galley_pos): (&egui::Galley, egui::Pos2),
+        language: &'a dyn Language,
+        (buf, placed): (Buffer<'_>, &Placed),
     ) -> Option<Vec<DocumentEdit<'a>>> {
         let open = self.open.as_mut()?;
-        let start = LinePos { line: open.at.line, column: open.columns.start }.to_char_index(text);
-        let pos = galley_pos + galley.pos_from_cursor(CCursor::new(start)).left_top().to_vec2();
+        let pos = placed.pos_rect(buf, LinePos { line: open.at.line, column: open.columns.start }).min;
 
         let field_id = id.with("rename_field");
         let area = egui::Area::new(id.with("rename_box")).order(egui::Order::Foreground).fixed_pos(pos);
@@ -85,7 +83,7 @@ impl RenameBox {
 
         let (enter, escape) = ui.input(|input| (input.key_pressed(Key::Enter), input.key_pressed(Key::Escape)));
         if field.lost_focus() && enter {
-            match language.rename(text, open.at.line, open.at.column, open.name.trim()) {
+            match language.rename(buf.text, open.at.line, open.at.column, open.name.trim()) {
                 Ok(edits) => {
                     self.close(ui, id);
                     return Some(edits);
@@ -120,6 +118,7 @@ mod tests {
     use std::borrow::Cow;
 
     use super::*;
+    use crate::document::Document;
 
     /// Renames what is between `[` and `]`.
     struct Brackets;
@@ -146,10 +145,12 @@ mod tests {
     #[test]
     fn it_opens_on_a_name() {
         let mut rename = RenameBox::default();
-        assert!(!rename.open(&Brackets, "a\nno name", LinePos { line: 1, column: 0 }));
+        let document = Document::of("a\nno name");
+        assert!(!rename.open(&Brackets, document.buffer("a\nno name"), LinePos { line: 1, column: 0 }));
         assert!(rename.open.is_none());
 
-        assert!(rename.open(&Brackets, "a\nx [name] y", LinePos { line: 1, column: 5 }));
+        let document = Document::of("a\nx [name] y");
+        assert!(rename.open(&Brackets, document.buffer("a\nx [name] y"), LinePos { line: 1, column: 5 }));
         let open = rename.open.as_ref().unwrap();
         assert_eq!((open.name.as_str(), open.columns.clone()), ("name", 3..7));
     }

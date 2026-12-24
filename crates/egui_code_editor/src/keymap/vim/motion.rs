@@ -6,7 +6,9 @@
 //! - **inclusive**: the target char is included (e.g., `de`, `d$`, `df,`)
 //! - **linewise**: whole lines (e.g., `dj`, `dG`, `d'a`)
 
-use super::{View, VimState, buffer::Buffer, command::Motion};
+use std::ops::Range;
+
+use super::{View, VimState, buffer::Buffer, command::Motion, textobj::partner};
 use crate::keymap::Scroll;
 
 /// How a motion's range is interpreted by operators.
@@ -35,7 +37,7 @@ impl VimState {
         motion: Motion,
         count: usize,
         explicit_count: bool,
-        buf: &Buffer,
+        buf: Buffer<'_>,
         for_operator: bool,
     ) -> Option<(usize, Kind)> {
         let cur = self.cursor;
@@ -151,9 +153,9 @@ impl VimState {
 }
 
 /// `}` (`forward`) / `{`: the next / previous blank line after (before) a non-blank one.
-fn paragraph_boundary(buf: &Buffer, i: usize, forward: bool) -> usize {
+fn paragraph_boundary(buf: Buffer<'_>, i: usize, forward: bool) -> usize {
     let last_line = buf.line_count() - 1;
-    let blank = |line: usize| buf.is_blank_line(buf.nth_line_start(line));
+    let blank = |line: usize| buf.is_blank_line(line);
     let mut line = buf.line_of(i);
     if forward {
         // Skip blank lines, then the paragraph.
@@ -179,79 +181,88 @@ fn paragraph_boundary(buf: &Buffer, i: usize, forward: bool) -> usize {
 /// on the line, to its partner, as VS Code's: a bracket pairs with one of the same place, the code or
 /// the same comment / string. e.g. in JSON, the `[` of the code skips the `]` of `// ]`, and the `[`
 /// of `// []` pairs with its own `]`. `comment`: the language's.
-fn match_pair(buf: &Buffer, i: usize, comment: Option<crate::Comment>) -> Option<usize> {
+fn match_pair(buf: Buffer<'_>, i: usize, comment: Option<crate::Comment>) -> Option<usize> {
     // `<tag>` / `</tag>`, as Vim's `matchit`: see `tags`.
     if let Some(at) = super::tags::tag_near(buf, i) {
         return super::tags::matching_tag(buf, at);
     }
     const PAIRS: [(char, char); 3] = [('(', ')'), ('[', ']'), ('{', '}')];
-    let places = places(&buf.chars, comment);
-    let end = buf.line_end(i);
-    let (at, c) = (i..end).map(|j| (j, buf.chars[j])).find(|(_, c)| "()[]{}".contains(*c))?;
-    let counts = |j: usize| places[j] == places[at];
-    PAIRS.iter().find_map(|&(open, close)| {
-        if c == open {
-            buf.matching_close_where(at, (open, close), &counts)
-        } else if c == close {
-            buf.matching_open_where(at, (open, close), &counts)
+    let (at, bracket) = buf.after(i).take_while(|(_, c)| *c != '\n').find(|(_, c)| "()[]{}".contains(*c))?;
+    let at = buf.byte_of(at);
+
+    let places = places(buf.text, comment);
+    let place = place_of(&places, at);
+    let counts = |&(at, _): &(usize, char)| place_of(&places, at) == place;
+    // (The brackets and the marks are ASCII: a byte is enough.)
+    let is_bracket = |(_, c): &(usize, char)| "()[]{}".contains(*c);
+    let chars = buf.text.bytes().map(char::from);
+    let found = PAIRS.iter().find_map(|&(open, close)| {
+        if bracket == open {
+            partner(chars.clone().enumerate().skip(at + 1).filter(is_bracket).filter(counts), (open, close))
+        } else if bracket == close {
+            partner(chars.clone().enumerate().take(at).rev().filter(is_bracket).filter(counts), (close, open))
         } else {
             None
         }
-    })
+    });
+    found.map(|byte| buf.char_of_byte(byte))
 }
 
-/// The open and close marks of a block comment, e.g. `/*` and `*/`.
-type Block = (Vec<char>, Vec<char>);
-
-/// The place of each char of `chars`: `0` the code, else the number of the string (`"..."`, to the
-/// line's end at most) or the comment of `comment` it is in (a line comment `//` also has its block
-/// comments `/* */`, as JSONC and Rust), each its own.
+/// The bytes of `text` that are not code, in their order: each string (`"..."`, to the line's end at
+/// most) and each comment of `comment` (with the line comment `//`, block comments `/* */` too, as in
+/// JSONC and Rust).
 ///
-/// e.g. `[1, "]", // ]` -> `[1, ` is 0, `"]"` 1, `// ]` 2.
-fn places(chars: &[char], comment: Option<crate::Comment>) -> Vec<u32> {
-    // A line comment's mark (none: empty), and a block comment's open and close marks.
-    let (line, block): (Vec<char>, Option<Block>) = match comment {
-        Some(crate::Comment::Line(mark)) => {
-            let block = (mark == "//").then(|| (vec!['/', '*'], vec!['*', '/']));
-            (mark.chars().collect(), block)
-        }
-        Some(crate::Comment::Block(open, close)) => {
-            (Vec::new(), Some((open.chars().collect(), close.chars().collect())))
-        }
-        None => (Vec::new(), None),
+/// e.g. `[1, "]", // ]` -> `"]"` and `// ]`
+fn places(text: &str, comment: Option<crate::Comment>) -> Vec<Range<usize>> {
+    // A line comment's mark, and a block comment's open and close marks. Empty: none.
+    let (line, open, close) = match comment {
+        Some(crate::Comment::Line("//")) => ("//", "/*", "*/"),
+        Some(crate::Comment::Line(mark)) => (mark, "", ""),
+        Some(crate::Comment::Block(open, close)) => ("", open, close),
+        None => ("", "", ""),
     };
-    let at = |i: usize, mark: &[char]| chars.get(i..i + mark.len()) == Some(mark);
+    let bytes = text.as_bytes();
+    let is_at = |i: usize, mark: &str| !mark.is_empty() && bytes[i..].starts_with(mark.as_bytes());
 
-    let mut places = vec![0; chars.len()];
-    let mut place = 0;
+    let mut places = Vec::new();
     let mut i = 0;
-    while i < chars.len() {
-        let skip_to = if chars[i] == '"' {
-            // To the closing quote (an escaped one does not close it), or the line's end.
-            let mut j = i + 1;
-            while j < chars.len() && chars[j] != '"' && chars[j] != '\n' {
-                j += if chars[j] == '\\' { 2 } else { 1 };
-            }
-            (j + 1).min(chars.len())
-        } else if !line.is_empty() && at(i, &line) {
-            (i..chars.len()).find(|&j| chars[j] == '\n').unwrap_or(chars.len())
-        } else if let Some((open, close)) = block.as_ref().filter(|(open, _)| at(i, open)) {
-            let end = (i + open.len()..chars.len()).find(|&j| at(j, close));
-            end.map_or(chars.len(), |j| j + close.len())
+    while i < bytes.len() {
+        let end = if bytes[i] == b'"' {
+            string_end(bytes, i)
+        } else if is_at(i, line) {
+            text[i..].find('\n').map_or(text.len(), |length| i + length)
+        } else if is_at(i, open) {
+            let inside = i + open.len();
+            text[inside..].find(close).map_or(text.len(), |length| inside + length + close.len())
         } else {
             i += 1;
             continue;
         };
-        place += 1;
-        places[i..skip_to].fill(place);
-        i = skip_to;
+        places.push(i..end);
+        i = end;
     }
     places
 }
 
+/// The end of the string whose `"` is at `start`: after its closing quote (an escaped one does not
+/// close it), or the line's end.
+fn string_end(text: &[u8], start: usize) -> usize {
+    let mut i = start + 1;
+    while i < text.len() && !matches!(text[i], b'"' | b'\n') {
+        i += if text[i] == b'\\' { 2 } else { 1 };
+    }
+    (i + 1).min(text.len())
+}
+
+/// Which of `places` the byte `at` is in; `None`: the code.
+fn place_of(places: &[Range<usize>], at: usize) -> Option<usize> {
+    let place = places.partition_point(|place| place.end <= at);
+    places.get(place).is_some_and(|found| found.start <= at).then_some(place)
+}
+
 /// `f`/`t`/`F`/`T` on the current line. `repeating` (`;`, `,`): `t` does not get stuck right
 /// before the char it already stopped at.
-fn find_char(buf: &Buffer, cur: usize, find: Find, count: usize, repeating: bool) -> Option<(usize, Kind)> {
+fn find_char(buf: Buffer<'_>, cur: usize, find: Find, count: usize, repeating: bool) -> Option<(usize, Kind)> {
     let (start, end) = (buf.line_start(cur), buf.line_end(cur));
     let Find { forward, till, ch } = find;
     let mut at = cur;
@@ -259,9 +270,9 @@ fn find_char(buf: &Buffer, cur: usize, find: Find, count: usize, repeating: bool
         // `t,` then `;`: skip the char right next to the cursor, or it would never move.
         let skip = usize::from(till && (repeating || n > 0));
         at = if forward {
-            (at + 1 + skip..end).find(|&j| buf.chars[j] == ch)?
+            buf.after(at + 1 + skip).take_while(|(j, _)| *j < end).find(|(_, c)| *c == ch)?.0
         } else {
-            (start..at.saturating_sub(skip)).rev().find(|&j| buf.chars[j] == ch)?
+            buf.back_from(at.saturating_sub(skip)).take_while(|(j, _)| *j >= start).find(|(_, c)| *c == ch)?.0
         };
     }
     let at = match (till, forward) {
@@ -275,25 +286,30 @@ fn find_char(buf: &Buffer, cur: usize, find: Find, count: usize, repeating: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::Document;
 
     #[test]
     fn finds_and_pairs() {
-        let b = Buffer::new("a(b, c) d, e");
+        let text = "a(b, c) d, e";
+        let document = Document::of(text);
+        let b = document.buffer(text);
         let f = |forward, till, ch| Find { forward, till, ch };
-        assert_eq!(find_char(&b, 0, f(true, false, ','), 1, false), Some((3, Kind::Inclusive)));
-        assert_eq!(find_char(&b, 0, f(true, false, ','), 2, false), Some((9, Kind::Inclusive)));
-        assert_eq!(find_char(&b, 0, f(true, true, ','), 1, false), Some((2, Kind::Inclusive)));
-        assert_eq!(find_char(&b, 2, f(true, true, ','), 1, true), Some((8, Kind::Inclusive)));
-        assert_eq!(find_char(&b, 9, f(false, false, '('), 1, false), Some((1, Kind::Exclusive)));
-        assert_eq!(find_char(&b, 0, f(true, false, 'z'), 1, false), None);
+        assert_eq!(find_char(b, 0, f(true, false, ','), 1, false), Some((3, Kind::Inclusive)));
+        assert_eq!(find_char(b, 0, f(true, false, ','), 2, false), Some((9, Kind::Inclusive)));
+        assert_eq!(find_char(b, 0, f(true, true, ','), 1, false), Some((2, Kind::Inclusive)));
+        assert_eq!(find_char(b, 2, f(true, true, ','), 1, true), Some((8, Kind::Inclusive)));
+        assert_eq!(find_char(b, 9, f(false, false, '('), 1, false), Some((1, Kind::Exclusive)));
+        assert_eq!(find_char(b, 0, f(true, false, 'z'), 1, false), None);
 
-        assert_eq!(match_pair(&b, 0, None), Some(6));
-        assert_eq!(match_pair(&b, 6, None), Some(1));
+        assert_eq!(match_pair(b, 0, None), Some(6));
+        assert_eq!(match_pair(b, 6, None), Some(1));
 
-        let p = Buffer::new("a\nb\n\nc\n\nd");
-        assert_eq!(paragraph_boundary(&p, 0, true), 4);
-        assert_eq!(paragraph_boundary(&p, 4, true), 7);
-        assert_eq!(paragraph_boundary(&p, 9, false), 7);
+        let text = "a\nb\n\nc\n\nd";
+        let document = Document::of(text);
+        let p = document.buffer(text);
+        assert_eq!(paragraph_boundary(p, 0, true), 4);
+        assert_eq!(paragraph_boundary(p, 4, true), 7);
+        assert_eq!(paragraph_boundary(p, 9, false), 7);
     }
 
     /// As VS Code's `%`: a bracket of the code skips those of comments and strings; one of a comment
@@ -301,11 +317,13 @@ mod tests {
     #[test]
     fn a_pair_is_of_the_same_place() {
         let line = Some(crate::Comment::Line("//"));
-        let b = Buffer::new("[\n  \"a\",\n  // []\n  \"]\", /* ] */\n]");
-        let last = b.chars.len() - 1;
-        assert_eq!(match_pair(&b, 0, line), Some(last), "the code's `]`");
-        assert_eq!(match_pair(&b, last, line), Some(0));
-        let in_comment = b.chars.iter().collect::<String>().find("[]").unwrap();
-        assert_eq!(match_pair(&b, in_comment, line), Some(in_comment + 1), "`// []` within itself");
+        let text = "[\n  \"a\",\n  // []\n  \"]\", /* ] */\n]";
+        let document = Document::of(text);
+        let b = document.buffer(text);
+        let last = b.len() - 1;
+        assert_eq!(match_pair(b, 0, line), Some(last), "the code's `]`");
+        assert_eq!(match_pair(b, last, line), Some(0));
+        let in_comment = text.find("[]").unwrap();
+        assert_eq!(match_pair(b, in_comment, line), Some(in_comment + 1), "`// []` within itself");
     }
 }

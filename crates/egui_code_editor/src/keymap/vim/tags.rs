@@ -11,61 +11,50 @@
 
 use super::buffer::Buffer;
 
-/// A tag of the text: where its `<` is, and its name.
+/// A tag that has a pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Tag<'b> {
-    /// The index of its `<`.
-    at: usize,
+struct Tag<'t> {
     /// e.g. `hkparam`
-    name: &'b [char],
+    name: &'t str,
     /// `</hkparam>`
     closing: bool,
 }
 
-/// The tag whose `<` is at `at`, if it is one that has a pair. e.g. `<hkparam name="a">` ->
-/// `hkparam`; `</hkparam>` -> `hkparam`, closing; `<a/>`, `<!--`, `< b` -> `None`
-fn tag_at(buf: &Buffer, at: usize) -> Option<Tag<'_>> {
-    let chars = &buf.chars;
-    if chars.get(at) != Some(&'<') {
-        return None;
-    }
-    let closing = chars.get(at + 1) == Some(&'/');
-    let start = at + 1 + usize::from(closing);
-    let is_name = |c: &char| c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.');
-    let len = chars[start..].iter().take_while(|c| is_name(c)).count();
-    if len == 0 || !chars[start].is_alphabetic() && chars[start] != '_' {
+/// The tag `text` starts with, if it is one that has a pair. e.g. `<hkparam name="a">` -> `hkparam`;
+/// `</hkparam>` -> `hkparam`, closing; `<a/>`, `<!--`, `< b` -> `None`
+fn tag_of(text: &str) -> Option<Tag<'_>> {
+    let text = text.strip_prefix('<')?;
+    let after_slash = text.strip_prefix('/');
+    let closing = after_slash.is_some();
+    let text = after_slash.unwrap_or(text);
+    let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | ':' | '.');
+    let name = &text[..text.find(|c| !is_name(c)).unwrap_or(text.len())];
+    if !name.starts_with(|c: char| c.is_alphabetic() || c == '_') {
         return None;
     }
 
     // Self-closed (`/>` before its `>`): nothing to go to.
-    let end = chars[start..].iter().position(|&c| c == '>').map(|i| start + i)?;
-    if !closing && chars[end - 1] == '/' {
-        return None;
-    }
-    Some(Tag { at, name: &chars[start..start + len], closing })
+    let end = text.find('>')?;
+    (closing || !text[..end].ends_with('/')).then_some(Tag { name, closing })
 }
 
 /// The tag the cursor `cur` is in on its line (from its `<` to its `>`), or else the first tag after
 /// it on its line before any bracket. `None`: a bracket comes first, or there is no tag.
-pub(super) fn tag_near(buf: &Buffer, cur: usize) -> Option<usize> {
-    let (start, end) = (buf.line_start(cur), buf.line_end(cur));
+pub(super) fn tag_near(buf: Buffer<'_>, cur: usize) -> Option<usize> {
+    let line = buf.line_chars(buf.line_of(cur));
+    let is_tag = |at: usize| tag_of(buf.from(at)).is_some();
     // In a tag: its `<` is before the cursor with no `>` between (the cursor may be on the `>`).
-    for j in (start..=cur.min(end.saturating_sub(1))).rev() {
-        match buf.chars[j] {
-            '>' if j < cur => break,
-            '<' => {
-                if tag_at(buf, j).is_some() {
-                    return Some(j);
-                }
-                break;
-            }
-            _ => {}
-        }
+    let on_line = buf.back_from((cur + 1).min(line.end)).take_while(|(j, _)| *j >= line.start);
+    let opened = on_line.filter(|&(j, c)| c == '<' || (c == '>' && j < cur)).map(|(j, c)| (j, c == '<')).next();
+    if let Some((at, true)) = opened
+        && is_tag(at)
+    {
+        return Some(at);
     }
-    for j in cur..end {
-        match buf.chars[j] {
+    for (j, c) in buf.after(cur).take_while(|(j, _)| *j < line.end) {
+        match c {
             '(' | ')' | '[' | ']' | '{' | '}' => return None,
-            '<' if tag_at(buf, j).is_some() => return Some(j),
+            '<' if is_tag(j) => return Some(j),
             _ => {}
         }
     }
@@ -74,56 +63,61 @@ pub(super) fn tag_near(buf: &Buffer, cur: usize) -> Option<usize> {
 
 /// The `<` of the tag that pairs with the tag at `at`: its end tag, or its start tag. Nested
 /// elements of the same name are counted.
-pub(super) fn matching_tag(buf: &Buffer, at: usize) -> Option<usize> {
-    let tag = tag_at(buf, at)?;
+pub(super) fn matching_tag(buf: Buffer<'_>, at: usize) -> Option<usize> {
+    let tag = tag_of(buf.from(at))?;
+    let start = buf.byte_of(at);
     let mut depth = 0_usize;
-    let mut step = |j: usize| -> Option<Option<usize>> {
-        let other = tag_at(buf, j).filter(|other| other.name == tag.name)?;
+    // Is the `<` at `byte` the partner?
+    let mut is_partner = |byte: usize| {
+        let Some(other) = tag_of(&buf.text[byte..]).filter(|other| other.name == tag.name) else { return false };
         if other.closing == tag.closing {
             depth += 1;
-            return Some(None);
+            return false;
         }
-        if depth == 0 {
-            return Some(Some(j));
-        }
-        depth -= 1;
-        Some(None)
+        let found = depth == 0;
+        depth = depth.saturating_sub(1);
+        found
     };
-    if tag.closing {
-        (0..at).rev().filter(|&j| buf.chars[j] == '<').find_map(|j| step(j).flatten())
+    let found = if tag.closing {
+        buf.text[..start].rmatch_indices('<').map(|(byte, _)| byte).find(|&byte| is_partner(byte))
     } else {
-        (at + 1..buf.chars.len()).filter(|&j| buf.chars[j] == '<').find_map(|j| step(j).flatten())
-    }
+        let after = start + 1;
+        buf.text[after..].match_indices('<').map(|(byte, _)| after + byte).find(|&byte| is_partner(byte))
+    };
+    found.map(|byte| buf.char_of_byte(byte))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::Document;
 
     const XML: &str = "<a n=\"1\">\n\t<a>x</a>\n\t<b/>\n</a>\n";
 
     #[test]
     fn a_start_tag_goes_to_its_end_tag_and_back() {
-        let buf = Buffer::new(XML);
+        let document = Document::of(XML);
+        let buf = document.buffer(XML);
         let close = XML.rfind("</a>").unwrap();
-        assert_eq!(matching_tag(&buf, 0), Some(close), "the nested `<a>` is skipped");
-        assert_eq!(matching_tag(&buf, close), Some(0));
+        assert_eq!(matching_tag(buf, 0), Some(close), "the nested `<a>` is skipped");
+        assert_eq!(matching_tag(buf, close), Some(0));
 
         let inner = XML.find("\t<a>").unwrap() + 1;
-        assert_eq!(matching_tag(&buf, inner), Some(XML.find("</a>").unwrap()), "on one line");
-        assert_eq!(matching_tag(&buf, XML.find("<b/>").unwrap()), None, "self-closed");
+        assert_eq!(matching_tag(buf, inner), Some(XML.find("</a>").unwrap()), "on one line");
+        assert_eq!(matching_tag(buf, XML.find("<b/>").unwrap()), None, "self-closed");
     }
 
     #[test]
     fn the_cursor_is_in_a_tag_or_before_one() {
-        let buf = Buffer::new(XML);
-        assert_eq!(tag_near(&buf, 3), Some(0), "in `<a n=\"1\">`");
-        assert_eq!(tag_near(&buf, 8), Some(0), "on its `>`");
+        let document = Document::of(XML);
+        let buf = document.buffer(XML);
+        assert_eq!(tag_near(buf, 3), Some(0), "in `<a n=\"1\">`");
+        assert_eq!(tag_near(buf, 8), Some(0), "on its `>`");
         let inner = XML.find("\t<a>").unwrap();
-        assert_eq!(tag_near(&buf, inner), Some(inner + 1), "after the cursor");
+        assert_eq!(tag_near(buf, inner), Some(inner + 1), "after the cursor");
 
-        let text = Buffer::new("a < b (c)");
-        assert_eq!(tag_near(&text, 0), None, "`< b` is no tag; the bracket comes first");
-        assert_eq!(tag_near(&Buffer::new("<!-- x -->"), 0), None);
+        let near = |text: &str| tag_near(Document::of(text).buffer(text), 0);
+        assert_eq!(near("a < b (c)"), None, "`< b` is no tag; the bracket comes first");
+        assert_eq!(near("<!-- x -->"), None);
     }
 }

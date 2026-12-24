@@ -190,7 +190,7 @@ impl App {
                     compare = Some(doc_at);
                 }
                 egui::Panel::bottom("status").show(ui, |ui| {
-                    egui_code_editor::status_line(ui, &doc.state, Keymap::Normal, &doc.text);
+                    egui_code_editor::status_line(ui, &doc.state, Keymap::Normal);
                 });
                 egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
                     CodeEditor::new(("doc", doc_at), &mut doc.text).language(&Xml).show(ui, &mut doc.state);

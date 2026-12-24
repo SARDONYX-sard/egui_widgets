@@ -26,7 +26,7 @@ pub(crate) struct PaletteInput<'a, 'b> {
     /// See [`crate::CodeEditor::request_keys`].
     pub(crate) request_keys: Option<&'a [(crate::EditorRequest, String)]>,
     /// The text, for the find mode (see [`crate::popups::palette::Mode`]).
-    pub(crate) text: &'b str,
+    pub(crate) buf: crate::document::Buffer<'b>,
 }
 
 /// One row of the list, whatever the mode.
@@ -38,7 +38,7 @@ struct Row<'a> {
 }
 
 /// Opens on `Ctrl+Shift+P`; while open, handles its keys and draws. Call before the keymap
-/// (Vim uses `Ctrl+P` itself) and the `TextEdit`. Returns the command that was run.
+/// (Vim uses `Ctrl+P` itself) and the text area. Returns the command that was run.
 pub(crate) fn show<'a>(palette: &mut Palette, ui: &egui::Ui, input: PaletteInput<'a, '_>) -> Option<Picked<'a>> {
     let asked = match input.requests {
         Some(_) => crate::request::asked(input.requests, crate::EditorRequest::CommandPalette),
@@ -74,7 +74,7 @@ fn rows<'a>(query: &str, input: &PaletteInput<'a, '_>) -> Vec<Row<'a>> {
                 picked: command.picked,
             })
             .collect(),
-        Mode::Line => line_of(rest, input.text)
+        Mode::Line => line_of(rest, input.buf)
             .map(|line| Row {
                 label: std::borrow::Cow::Owned(format!("{} {}", input.labels.go_to_line, line + 1)),
                 shortcut: "",
@@ -83,7 +83,7 @@ fn rows<'a>(query: &str, input: &PaletteInput<'a, '_>) -> Vec<Row<'a>> {
             })
             .into_iter()
             .collect(),
-        Mode::Find => find_lines(input.text, rest)
+        Mode::Find => find_lines(input.buf, rest)
             .into_iter()
             .map(|(line, column, text)| Row {
                 label: std::borrow::Cow::Owned(format!("{}: {}", line + 1, text.trim())),

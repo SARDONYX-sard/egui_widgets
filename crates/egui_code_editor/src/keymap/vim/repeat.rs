@@ -9,6 +9,7 @@
 //! e.g., `ciwfoo<Esc>` is stored as `[c, i, w]` + `Insert("foo")`.
 
 use super::{Mode, VimState, exec::Exec, keys::VimKey};
+use crate::document::changed;
 
 /// Nested `@a` inside `@a` (or a macro calling itself) stops at this depth.
 const MAX_REPLAY_DEPTH: usize = 20;
@@ -80,7 +81,7 @@ impl Repeat {
 
 impl VimState {
     /// `.`: replays the last change.
-    pub(super) fn repeat_last_change(&mut self, exec: &mut Exec) {
+    pub(super) fn repeat_last_change(&mut self, exec: &mut Exec<'_, '_>) {
         let Some(change) = self.repeat.last_change.clone() else { return };
         let mut steps: Vec<Step> = change.keys.into_iter().map(Step::Key).collect();
         if let Some(text) = change.inserted {
@@ -91,7 +92,7 @@ impl VimState {
     }
 
     /// `@a` (`count` times).
-    pub(super) fn play_macro(&mut self, name: char, count: usize, exec: &mut Exec) {
+    pub(super) fn play_macro(&mut self, name: char, count: usize, exec: &mut Exec<'_, '_>) {
         let Some(steps) = self.repeat.macro_steps(name) else {
             self.message = Some(format!("No macro in register {name}"));
             return;
@@ -101,7 +102,7 @@ impl VimState {
         }
     }
 
-    fn replay(&mut self, steps: &[Step], exec: &mut Exec) {
+    fn replay(&mut self, steps: &[Step], exec: &mut Exec<'_, '_>) {
         if self.repeat.replay_depth >= MAX_REPLAY_DEPTH {
             return;
         }
@@ -110,7 +111,7 @@ impl VimState {
             match step {
                 Step::Key(key) => self.feed(*key, exec),
                 Step::Insert(text) if self.mode == Mode::Insert => {
-                    exec.edit(self.cursor, self.cursor..self.cursor, text);
+                    exec.edit(self.cursor..self.cursor, text);
                     self.cursor += text.chars().count();
                 }
                 Step::Insert(_) => {}
@@ -121,9 +122,9 @@ impl VimState {
 
     /// Called when Insert mode is left: completes the pending `.` change and the macro step.
     /// Returns the typed text (see [`inserted_text`]).
-    pub(super) fn on_insert_left(&mut self, exec: &Exec) -> Option<String> {
+    pub(super) fn on_insert_left(&mut self, exec: &Exec<'_, '_>) -> Option<String> {
         let before = self.repeat.insert_start.take();
-        let inserted = before.and_then(|before| inserted_text(&before, &exec.buf.text()));
+        let inserted = before.and_then(|before| inserted_text(&before, exec.buf().text));
 
         if let Some(keys) = self.repeat.pending_change.take() {
             self.repeat.last_change = Some(Change { keys, inserted: inserted.clone() });
@@ -143,16 +144,10 @@ impl VimState {
 /// The text inserted between `before` and `after`, if `after` is `before` plus one insertion.
 ///
 /// e.g., `"ab"` -> `"aXYb"` = `Some("XY")`; a deletion or a replacement gives `None`.
-pub(super) fn inserted_text(before: &str, after: &str) -> Option<String> {
-    let (b, a): (Vec<char>, Vec<char>) = (before.chars().collect(), after.chars().collect());
-    if a.len() < b.len() {
-        return None;
-    }
-    let prefix = b.iter().zip(&a).take_while(|(x, y)| x == y).count();
-    let max_suffix = b.len() - prefix;
-    let suffix = b.iter().rev().zip(a.iter().rev()).take(max_suffix).take_while(|(x, y)| x == y).count();
+fn inserted_text(before: &str, after: &str) -> Option<String> {
+    let (removed, inserted) = changed(before, after);
     // Everything of `before` must be kept around the insertion.
-    (prefix + suffix == b.len()).then(|| a[prefix..a.len() - suffix].iter().collect())
+    removed.is_empty().then(|| after[inserted].to_owned())
 }
 
 #[cfg(test)]

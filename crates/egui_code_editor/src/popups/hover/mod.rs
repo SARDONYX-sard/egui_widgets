@@ -12,11 +12,12 @@
 
 mod ui;
 
-use egui::{Galley, Pos2, Rect};
+use egui::{Pos2, Rect};
 
 use crate::{
+    document::Buffer,
+    editor::placed::Placed,
     language::{Diagnostic, Language, Severity},
-    text_pos::LinePos,
 };
 
 /// Seconds the pointer must rest on a char before the popup opens (or moves to it).
@@ -142,9 +143,8 @@ pub(crate) struct Content {
 pub(crate) struct HoverCtx<'a> {
     pub(crate) id: egui::Id,
     pub(crate) response: &'a egui::Response,
-    pub(crate) galley: &'a Galley,
-    pub(crate) galley_pos: Pos2,
-    pub(crate) text: &'a str,
+    pub(crate) buf: Buffer<'a>,
+    pub(crate) placed: &'a Placed,
     pub(crate) language: &'a dyn Language,
     pub(crate) diagnostics: &'a [Diagnostic],
     /// Show [`Language::hover`] docs (diagnostics are shown regardless).
@@ -154,23 +154,23 @@ pub(crate) struct HoverCtx<'a> {
 /// Diagnostics at `index` + the language's docs, or `None` if there is nothing to show.
 pub(crate) fn content(index: usize, ctx: &HoverCtx<'_>) -> Option<Content> {
     let docs = ctx.with_docs.then_some(ctx.language);
-    content_at(ctx.text, index, ctx.diagnostics, docs)
+    content_at(ctx.buf, index, ctx.diagnostics, docs)
 }
 
 /// See [`content`]. `language`: `None` shows the diagnostics only.
 fn content_at(
-    text: &str,
+    buf: Buffer<'_>,
     index: usize,
     diagnostics: &[Diagnostic],
     language: Option<&dyn Language>,
 ) -> Option<Content> {
-    let pos = LinePos::from_char_index(text, index);
+    let pos = buf.pos(index);
     let problems: Vec<(Severity, String)> = diagnostics
         .iter()
         .filter(|d| d.line == pos.line && d.columns.start <= pos.column && pos.column <= d.columns.end)
         .map(|d| (d.severity, d.message.clone()))
         .collect();
-    let docs = language.and_then(|language| language.hover_at(text, pos.line, pos.column));
+    let docs = language.and_then(|language| language.hover_at(buf.text, pos.line, pos.column));
 
     (!problems.is_empty() || docs.is_some()).then_some(Content { problems, docs })
 }
@@ -178,6 +178,7 @@ fn content_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::Document;
 
     #[test]
     fn links_go_around() {
@@ -201,12 +202,14 @@ mod tests {
         let problem = Diagnostic { line: 1, columns: 0..2, severity: Severity::Error, message: "bad".to_owned() };
         let problems = [problem];
 
+        let document = Document::of("aa\nbb");
+        let buf = document.buffer("aa\nbb");
         // `b` of line 1: on the problem, and the language's docs of that line.
-        let content = content_at("aa\nbb", 3, &problems, Some(&Docs)).unwrap();
+        let content = content_at(buf, 3, &problems, Some(&Docs)).unwrap();
         assert_eq!(content.problems, [(Severity::Error, "bad".to_owned())]);
         assert_eq!(content.docs.as_deref(), Some("BB"));
 
         // Line 0, docs off: nothing to show.
-        assert!(content_at("aa\nbb", 0, &problems, None).is_none());
+        assert!(content_at(buf, 0, &problems, None).is_none());
     }
 }

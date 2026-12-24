@@ -23,14 +23,20 @@
 //! ```
 //!
 //! # One frame
-//! 1. the keymap (e.g., Vim) and the completion popup consume their keys **before** the `TextEdit`
-//! 2. `TextEdit` is shown with a custom layouter (colors + diagnostic underlines)
-//! 3. a picked completion / `Shift+Alt+F` formatting is applied to the text
+//! 1. the keymap (e.g., Vim) and the completion popup consume their keys **before** the text area
+//! 2. the text area edits the text and draws the lines in view (colors + diagnostic underlines)
+//! 3. a picked completion is applied to the text
 //! 4. overlays are drawn (cursor line, block cursor, hover, signature help, inlay hints)
+//!
+//! # Long texts
+//! A frame, and an edit, cost as much for 200,000 lines as for 100: only the lines in view are laid out
+//! and colored, and the editor remembers where each line is. A text that only gets longer, as a log, is
+//! told by [`CodeEditor::text_version`].
 
 #![allow(clippy::arithmetic_side_effects, reason = "to be gone through with its new text base")]
 
 mod command;
+mod document;
 mod editor;
 mod inline_diff;
 pub mod keymap;
@@ -42,7 +48,6 @@ mod search;
 pub mod text_pos;
 mod views;
 
-pub(crate) use self::editor::cursor::scroll_request_id;
 pub use self::{
     command::{EditorCommand, EditorFeatures},
     editor::{

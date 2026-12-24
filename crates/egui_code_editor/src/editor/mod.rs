@@ -1,36 +1,38 @@
 //! The widget: a frame of it goes through the steps in the modules here. See the crate docs.
 
+pub(crate) mod area;
 pub(crate) mod comment;
 pub(crate) mod cursor;
 mod decorations;
-pub(crate) mod edit_ops;
 pub(crate) mod hole;
 mod input;
 pub(crate) mod layout;
 mod menu;
 mod minimap;
 pub(crate) mod overlays;
+pub(crate) mod placed;
 mod popups;
 pub(crate) mod state;
-mod text;
-
-use egui::text::CCursor;
 
 use self::{
-    cursor::editor_id,
-    decorations::{draw_line_decorations, draw_text_background, scroll_to_cursor, visible_lines},
-    input::{apply_format, read_input, tab_key_follows_indent},
+    area::{AreaOutput, Look, Typing},
+    cursor::{Selection, editor_id},
+    decorations::{draw_line_decorations, draw_text_background, scroll_to_cursor},
+    input::{apply_format, read_input},
+    layout::{LineSource, Lines},
     menu::{context_menu, resolve_navigation, run_menu_action},
+    placed::Placed,
     popups::{accept_completion, run_quick_fix, show_hover, show_signature, show_which_key, update_completion_popup},
     state::CodeEditorState,
-    text::{line_bottom, show_text, sorted_chars},
 };
 use crate::{
     Diagnostic, DocumentEdit, EditorAction, EditorLabels, EditorRequest, InlineDiff, Keymap, Language, Location,
     PeekAsk, PeekInput, ReferenceList, References, Severity,
     command::{EditorCommand, EditorFeatures},
+    document::{Editing, Seen},
     popups::{context_menu::MenuAction, palette},
     text_pos::LinePos,
+    views::status::StatusCursor,
 };
 
 /// A resolved `F12` / `Shift+F12` / Vim `gd` / `gD` / `Ctrl+click` / right-click request:
@@ -84,6 +86,7 @@ impl Language for PlainText {}
 pub struct CodeEditor<'a> {
     id: egui::Id,
     text: &'a mut String,
+    text_version: Option<u64>,
     language: &'a dyn Language,
     diagnostics: &'a [Diagnostic],
     features: EditorFeatures,
@@ -120,6 +123,7 @@ impl<'a> CodeEditor<'a> {
         Self {
             id: editor_id(id_salt),
             text,
+            text_version: None,
             language: &PlainText,
             diagnostics: &[],
             features: EditorFeatures::default(),
@@ -211,11 +215,22 @@ impl<'a> CodeEditor<'a> {
     }
 
     /// Everything but changing the text: the cursor, selecting, copying, hover, go to definition.
-    /// `changed` stays `false`. Keymaps edit the text directly, so what they did is undone at the end
-    /// of the frame.
+    /// `changed` stays `false`.
     #[inline]
     pub const fn read_only(mut self, read_only: bool) -> Self {
         self.read_only = read_only;
+        self
+    }
+
+    /// For a long text the host only adds to at its end, as a log: as long as `version` is the same, the
+    /// text of the last frame is the start of this one's, so only what was added is read. Another
+    /// version: any text. Default: none, so each frame compares the text to a copy of the last one,
+    /// which finds any edit of the host's.
+    ///
+    /// The undo history needs that copy: with a version, what the *host* changes can't be undone.
+    #[inline]
+    pub const fn text_version(mut self, version: u64) -> Self {
+        self.text_version = Some(version);
         self
     }
 
@@ -292,6 +307,7 @@ impl<'a> CodeEditor<'a> {
         let Self {
             id,
             text,
+            text_version,
             language,
             diagnostics,
             features,
@@ -311,167 +327,181 @@ impl<'a> CodeEditor<'a> {
             background,
             mut references,
         } = self;
-        if read_only {
-            // In a buffer that stays: this is every frame.
-            text.clone_into(&mut state.read_only_text);
-        }
-        // The references' peek floats under the cursor's line, over the lines below it.
-        let peek_line = references.as_mut().and_then(|(list, _)| list.as_mut()).map(|list| {
-            list.anchor(|| {
-                let state = egui::TextEdit::load_state(ui.ctx(), id);
-                let at = state.and_then(|state| state.cursor.char_range()).map_or(0, |range| range.primary.index.0);
-                LinePos::from_char_index(text, at).line
-            })
-        });
         let frame = EditorFrame {
             id,
             language,
             underlines: if features.diagnostics { diagnostics } else { &[] },
             features,
             keymap,
-            inline_diff,
             requests,
             request_keys,
-            background,
         };
-
         state.indent = language.indent();
         state.keymap.vim_options_mut().indent = state.indent;
         state.keymap.set_comment(language.comment());
-        let input = read_input(frame, ui, state, text, &labels, actions);
+
+        // Beside the state, which the steps change while the text is edited with it.
+        let mut document = std::mem::take(&mut state.document);
+        document.sync(
+            text,
+            Seen {
+                version: text_version,
+                cursor: Selection::load(ui.ctx(), id).unwrap_or_default().head,
+                joins: joins_last_step(state, keymap),
+            },
+        );
+        let editing = &mut Editing::new(text, &mut document, read_only);
+
+        // The references' peek floats under the cursor's line, over the lines below it.
+        let peek_line = references
+            .as_mut()
+            .and_then(|(list, _)| list.as_mut())
+            .map(|list| list.anchor(|| editing.buf().line_of(Selection::load(ui.ctx(), id).unwrap_or_default().head)));
+
+        // Step 1: the keys of the keymap and the popups.
+        let input = read_input(frame, ui, state, editing, &labels, actions);
         // A line found in the palette, or `:42`: the cursor goes there.
         if let Some(palette::Picked::Jump { line, column }) = input.picked {
-            let at = crate::text_pos::LinePos { line, column }.to_char_index(text);
-            crate::editor::cursor::set_cursor(ui.ctx(), id, at);
+            cursor::set_cursor(ui.ctx(), id, editing.buf().char_of(LinePos { line, column }));
         }
         if !read_only && rename_asked(ui, id, requests) {
-            let at = egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range());
-            let at = at.map_or(0, |range| range.primary.index.0);
-            state.rename.open(language, text, LinePos::from_char_index(text, at));
+            let buf = editing.buf();
+            let at = Selection::load(ui.ctx(), id).unwrap_or_default().head;
+            state.rename.open(language, buf, buf.pos(at));
         }
-        tab_key_follows_indent(ui, id, state.indent);
-        let mut changed = input.keys.changed | input.pasted | {
-            let asked = input.triggers.format || input.keys.format;
-            apply_format(frame, ui, text, asked)
-        };
+        if input.triggers.format || input.keys.format {
+            apply_format(frame, ui, editing);
+        }
         let navigate_keys = match input.keys.command {
             Some(EditorCommand::GoToDefinition) => Some(false),
             Some(EditorCommand::FindReferences) => Some(true),
             _ => input.triggers.navigate, // (Vim's `gd` / `gD` arrive as commands, the rest as keys.)
         };
         let inserting = state.keymap.is_inserting(keymap);
+        let joins = joins_last_step(state, keymap);
 
-        // Gutter for the line numbers on the left (drawn after the text is laid out, below).
-        // The notes first, then the line numbers, in the one gutter.
+        // Step 2: the text, with a gutter on its left (drawn below, once the lines have their places):
+        // the notes first, then the line numbers.
         let notes_width = overlays::annotations_width(ui, annotations);
-        let gutter = (line_numbers || notes_width > 0.0)
-            .then(|| notes_width + if line_numbers { overlays::gutter_width(ui, text) } else { 0.0 });
+        let numbers_width = if line_numbers { overlays::gutter_width(ui, editing.buf().line_count()) } else { 0.0 };
+        let gutter = notes_width + numbers_width;
         // What the editor draws from here on: the references' peek punches a hole in it.
         let first_shape = ui.ctx().graphics_mut(|graphics| graphics.entry(ui.layer_id()).next_idx().0);
-        let (gutter_left, output) = show_text(frame, ui, state, text, desired_rows, gutter);
-        let response = &output.response.response;
-        let placed = (&*output.galley, output.galley_pos);
-        changed |= response.changed();
+        let search = state.search_highlight(keymap);
+        let AreaOutput { response, placed, gutter_left, selection, typed } = {
+            let look = Look {
+                language,
+                diagnostics: frame.underlines,
+                search: search.as_ref(),
+                inline_diff,
+                desired_rows,
+                dim_selection: keymap == Keymap::Vim,
+                // e.g., Vim Normal mode draws a block cursor: no blinking I-beam then.
+                hide_text_cursor: state.keymap.hides_text_cursor(keymap),
+                gutter: Some(gutter).filter(|width| *width > 0.0),
+                background,
+            };
+            let typing = Typing { indent: state.indent, joins };
+            area::show(ui, id, editing, (&mut state.area, &mut state.lines), (look, typing))
+        };
+        let visible = response.rect.intersect(ui.clip_rect());
 
-        // egui reports the cursor only while the editor has the focus; a jump from outside (e.g., a
-        // problems list, `set_cursor`) arrives one frame before the focus does, so read the state.
-        let cursor_range = output
-            .cursor_range
-            .or_else(|| egui::TextEdit::load_state(ui.ctx(), id).and_then(|state| state.cursor.char_range()));
-        let cursor_index = cursor_range.map(|range| range.primary.index.0);
-        let mut cursor = cursor_index.map(|i| LinePos::from_char_index(text, i));
-        let anchor = cursor_index.map(|i| placed.0.pos_from_cursor(CCursor::new(i)).translate(placed.1.to_vec2()));
+        // The area reports the cursor only while it has the keyboard; a jump from outside (e.g., a
+        // problems list, `set_cursor`) arrives one frame before that does, so read the state.
+        let mut selection = selection.or_else(|| Selection::load(ui.ctx(), id));
+        let anchor = selection.map(|selection| placed.char_rect(editing.buf(), selection.head));
 
-        let completion_request = (input.triggers.completion, response.changed());
-        update_completion_popup(frame, ui, state, text, cursor, inserting, completion_request);
-        changed |= accept_completion(ui, id, state, text, anchor, input.accept_key, &mut cursor, response);
+        // Step 3: what opens over the text, and may edit it.
+        let cursor = selection.map(|selection| editing.buf().pos(selection.head));
+        let request = (input.triggers.completion, typed);
+        update_completion_popup(frame, ui, state, editing.buf(), cursor, inserting, request);
+        if let Some(accepted) = accept_completion(ui, id, state, (editing, joins), (anchor, input.accept_key)) {
+            selection = Some(accepted);
+            response.request_focus();
+        }
+        let cursor = selection.map(|selection| editing.buf().pos(selection.head));
+        let cursor_line = cursor.map(|cursor| cursor.line);
+        run_quick_fix(ui.ctx(), id, state, editing, anchor, input.fix);
 
-        let inline_revert =
-            inline_diff.and_then(|diff| overlays::inline_diff(ui, placed.0, placed.1, diff, id, labels.revert_change));
-        draw_text_background(ui, placed, cursor.map(|cursor| cursor.line), whitespace);
-        changed |= run_quick_fix(ui.ctx(), id, state, text, anchor, input.fix);
-        draw_line_decorations(
-            ui,
-            state,
-            keymap,
-            text,
-            placed,
-            gutter.map(|width| gutter_left + notes_width..gutter_left + width),
-            cursor,
-        );
-        overlays::annotations(ui, placed, gutter_left..gutter_left + notes_width, annotations);
+        // Step 4: the overlays.
+        let inline_revert = inline_diff
+            .and_then(|diff| overlays::inline_diff(ui, (editing.buf(), &placed), diff, (id, labels.revert_change)));
+        draw_text_background(ui, &placed, cursor_line, whitespace);
+        {
+            let numbers = gutter_left + notes_width..gutter_left + gutter;
+            let numbers = Some(numbers).filter(|_| gutter > 0.0);
+            draw_line_decorations(ui, (state, keymap), (editing.buf(), &placed), numbers, cursor_line);
+        }
+        overlays::annotations(ui, &placed, gutter_left..gutter_left + notes_width, annotations);
         if let Some(width) = minimap {
-            minimap::show(ui, (id, &mut state.minimap), placed, (ui.clip_rect().intersect(response.rect), width));
+            let source =
+                LineSource { buf: editing.buf(), language, diagnostics: frame.underlines, search: search.as_ref() };
+            let mut lines = Lines::new(ui, &placed.stack.font, source, &mut state.lines);
+            minimap::show(ui, id, (&placed, &mut lines), (visible, width));
         }
         if let Some(cursor) = anchor {
-            scroll_to_cursor(ui, id, cursor, placed.0, input.keys.scroll);
+            scroll_to_cursor(ui, id, cursor, placed.row_height(), input.keys.scroll);
         }
-        let visible = response.rect.intersect(ui.clip_rect());
-        if state.find.ui(ui, (id, !read_only), visible, text, placed) {
-            changed = true;
-            ui.ctx().request_repaint(); // laid out before the replace: again, with it
-        }
-        let rename = state.rename.ui(ui, id, (language, text), placed);
+        state.find.ui(ui, id, visible, (editing, &placed));
+        let rename = state.rename.ui(ui, id, language, (editing.buf(), &placed));
         show_which_key(ui, id, state, keymap, visible, host_commands);
-        state.view = visible_lines(ui, placed.0, placed.1);
+        state.view = placed.view(ui.clip_rect().y_range());
         state.had_focus = response.has_focus();
-        if let Some(index) = state.keymap.block_cursor(keymap, cursor_index, text) {
-            overlays::block_cursor(ui, placed.0, placed.1, index);
+        let head = selection.map(|selection| selection.head);
+        if let Some(index) = state.keymap.block_cursor(keymap, head, editing.buf()) {
+            overlays::block_cursor(ui, (editing.buf(), &placed), index);
         }
         if features.inlay_hints {
-            overlays::inlay_hints(ui, placed.0, placed.1, language, text);
+            overlays::inlay_hints(ui, (editing.buf(), &placed), language);
         }
         // The references' peek last, as VS Code's: over all the editor draws (the minimap, the hints,
         // the cursor); its popups are above it, in layers of their own.
         let peek = references.and_then(|(list, input)| {
-            let top = placed.1.y + line_bottom(placed.0, peek_line?);
+            let top = placed.line_rect(peek_line?).bottom();
             // Left of the minimap, which stays in view beside it.
             let right = ui.clip_rect().right() - minimap.unwrap_or(0.0);
             ReferenceList::show_inline(ui, list, input, (top, right, first_shape))
         });
-        let open_hover = cursor_index.filter(|_| input.keys.show_hover || input.triggers.hover); // e.g., Vim `K`
-        show_hover(frame, ui, state, text, response, placed, open_hover);
+        let open_hover = head.filter(|_| input.keys.show_hover || input.triggers.hover); // e.g., Vim `K`
+        show_hover(frame, ui, state, (editing.buf(), &placed), &response, open_hover);
         if inserting && !state.completion.is_open() && response.has_focus() {
-            show_signature(frame, ui, text, cursor, anchor);
+            show_signature(frame, ui, editing.buf(), cursor, anchor);
         }
 
-        let pointer = response.hover_pos().map(|pos| {
-            let index = placed.0.cursor_from_pos(pos - placed.1).index.0;
-            LinePos::from_char_index(text, index)
-        });
-        let selection = cursor_range.map_or(0..0, |range| sorted_chars(&range));
-        state.status_cursor = cursor.map(|cursor| (cursor, selection.len()));
+        // Step 5: the menu, and what the host is told.
+        let pointer = pointed_at(&response, editing, &placed);
+        state.status_cursor = selection.map(|selection| StatusCursor::of(editing.buf(), selection));
         let errors = frame.underlines.iter().filter(|problem| problem.severity == Severity::Error).count();
-        state.status_problems = (errors, frame.underlines.len() - errors);
-        let menu_state = (&mut state.menu_target, &mut state.menu_selection);
-        let menu_action = context_menu(response, language, text, pointer, menu_state, &labels, &selection);
-        let menu_selection = state.menu_selection.clone();
-        changed |= run_menu_action(menu_action, ui, id, state, text, &menu_selection, response);
-        let keyboard = navigate_keys.and_then(|references| Some((cursor?, references)));
-        let from_menu = match menu_action {
-            Some(MenuAction::Navigate { pos, references }) => Some((pos, references)),
-            _ => None,
+        state.status_problems = (errors, frame.underlines.len().saturating_sub(errors));
+
+        let menu_action = {
+            let menu_state = (&mut state.menu_target, &mut state.menu_selection);
+            let selected = selection.map(Selection::range).unwrap_or_default();
+            context_menu(&response, language, editing.buf().text, pointer, menu_state, &labels, &selected)
         };
-        let navigation = resolve_navigation(response, language, text, pointer, keyboard.or(from_menu));
+        let menu_selection = state.menu_selection.clone();
+        run_menu_action(menu_action, ui, id, state, editing, &menu_selection, &response);
+        let navigation = {
+            let keyboard = navigate_keys.and_then(|references| Some((cursor?, references)));
+            let from_menu = match menu_action {
+                Some(MenuAction::Navigate { pos, references }) => Some((pos, references)),
+                _ => None,
+            };
+            resolve_navigation(&response, language, editing.buf().text, pointer, keyboard.or(from_menu))
+        };
 
-        if read_only {
-            if *text != state.read_only_text {
-                text.clone_from(&state.read_only_text);
-            }
-            changed = false;
-        }
-
+        let changed = editing.is_changed();
+        state.document = document;
+        let action = input.picked.and_then(palette::Picked::host_action);
         CodeEditorOutput {
             changed,
             cursor,
             // A command of the palette asks for the same as its key.
-            command: input.keys.command.or_else(|| {
-                input.picked.and_then(palette::Picked::host_action).and_then(EditorCommand::from_action_id)
-            }),
-            response: response.clone(),
+            command: input.keys.command.or_else(|| action.and_then(EditorCommand::from_action_id)),
+            response,
             pointer,
             navigation,
-            action: input.picked.and_then(palette::Picked::host_action),
+            action,
             configure: input.picked.and_then(palette::Picked::configure),
             configure_request: input.picked.and_then(palette::Picked::configure_request),
             inline_revert,
@@ -479,6 +509,17 @@ impl<'a> CodeEditor<'a> {
             rename,
         }
     }
+}
+
+/// Is what is typed now a part of the last undo step? One Insert session of Vim's is one step.
+fn joins_last_step(state: &CodeEditorState, keymap: Keymap) -> bool {
+    keymap.is_vim() && cfg!(feature = "vim") && state.keymap.is_inserting(keymap)
+}
+
+/// The char under the mouse pointer.
+fn pointed_at(response: &egui::Response, editing: &Editing<'_>, placed: &Placed) -> Option<LinePos> {
+    let buf = editing.buf();
+    response.hover_pos().map(|pos| buf.pos(placed.char_at(buf, pos)))
 }
 
 /// What every step of a frame needs. Does not change during the frame.
@@ -490,13 +531,10 @@ struct EditorFrame<'a> {
     underlines: &'a [Diagnostic],
     features: EditorFeatures,
     keymap: Keymap,
-    inline_diff: Option<&'a InlineDiff>,
     /// See [`CodeEditor::requests`].
     requests: Option<&'a [EditorRequest]>,
     /// See [`CodeEditor::request_keys`].
     request_keys: Option<&'a [(EditorRequest, String)]>,
-    /// See [`CodeEditor::background`].
-    background: egui::Color32,
 }
 
 /// `F2` (or the host's request) while the editor has the keyboard.

@@ -1,141 +1,154 @@
-//! Text layout: syntax colors + diagnostic underlines.
+//! The layout of each line: syntax colors + diagnostic underlines + search matches.
 //!
-//! egui's `TextEdit` asks a *layouter* to turn the text into a [`egui::Galley`] every frame.
-//! We build a [`LayoutJob`] whose sections carry the colors from [`Language::highlight`],
-//! an underline for every [`Diagnostic`] and a background for every search match.
+//! A line is a [`LayoutJob`] whose sections carry the colors from [`Language::highlight`],
+//! an underline for every [`Diagnostic`] and a background for every search match. egui makes the
+//! galley of it, and keeps that one while it is drawn in every frame.
 //!
-//! # Wrapping
-//! Lines are **never wrapped**, so galley row `n` is always document line `n`.
-//! Inlay hints and line highlighting rely on that.
+//! # Only the lines drawn
+//! [`Lines`] makes the job of a line when it is asked for (those in view, and those of the minimap),
+//! and keeps it until something it is made of changes: a frame costs as much for a text of 100 lines as
+//! for one of 200,000. An edit changes the lines it is in; the others are still what they were.
 
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    ops::Range,
+    sync::Arc,
+};
 
 use egui::{Color32, Stroke, text::LayoutJob};
 
+use super::{minimap::Bar, placed::Font};
 use crate::{
-    inline_diff::{InlineDiff, row_shifts},
+    document::Buffer,
     language::{Diagnostic, Language},
     search::Matcher,
 };
 
-/// The last galley, to not rebuild it while only the cursor moves.
-///
-/// Building one means highlighting every line of the text, per char. `TextEdit` asks for it every
-/// frame, so without this, holding Vim `j` in a document of a few thousand lines lags behind the
-/// keys. Part of [`crate::CodeEditorState`].
+/// The most lines kept: some times what a view and a minimap show.
+const MAX_LINES: usize = 4000;
+
+/// The lines laid out, kept between frames. Part of [`crate::CodeEditorState`].
 #[derive(Debug, Default)]
-pub(crate) struct LayoutCache {
+pub(crate) struct LineCache {
+    /// Of all that the lines are made of but their own text: see [`LineSource::key`].
     key: u64,
-    galley: Option<Arc<egui::Galley>>,
+    lines: HashMap<usize, Line>,
 }
 
-/// [`layout`], reused while everything it depends on is the same.
-pub(crate) fn cached(
-    cache: &mut LayoutCache,
-    ui: &egui::Ui,
-    text: &str,
-    language: &dyn Language,
-    diagnostics: &[Diagnostic],
-    search: Option<&Matcher>,
-    inline_diff: Option<&InlineDiff>,
-) -> Arc<egui::Galley> {
-    use std::hash::{Hash, Hasher};
-
-    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
-    // The glyph width changes with the fonts (a galley does not get invalidated by `set_fonts`).
-    let glyph_width = ui.fonts_mut(|fonts| fonts.glyph_width(&font_id, '0'));
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (text, diagnostics, search, inline_diff).hash(&mut hasher);
-    (font_id.size.to_bits(), glyph_width.to_bits(), ui.pixels_per_point().to_bits()).hash(&mut hasher);
-    (ui.visuals().dark_mode, ui.visuals().text_color()).hash(&mut hasher);
-    let key = hasher.finish();
-
-    if cache.key == key
-        && let Some(galley) = &cache.galley
-    {
-        return Arc::clone(galley);
-    }
-    let mut galley = layout(ui, text, language, diagnostics, search);
-    if let Some(diff) = inline_diff {
-        make_room_for_removed_lines(&mut galley, diff);
-    }
-    *cache = LayoutCache { key, galley: Some(Arc::clone(&galley)) };
-    galley
+#[derive(Debug)]
+struct Line {
+    job: LayoutJob,
+    /// See [`Lines::bars`].
+    bars: Option<Vec<Bar>>,
 }
 
-/// Moves rows down to leave gaps for the old lines; see [`crate::inline_diff`].
-fn make_room_for_removed_lines(galley: &mut Arc<egui::Galley>, diff: &InlineDiff) {
-    if diff.hunks.iter().all(|hunk| hunk.old_lines.is_empty()) {
-        return;
-    }
-    let galley = Arc::make_mut(galley);
-    let line_height = galley.rows.first().map_or(0.0, |row| row.rect().height());
-    let (shifts, total) = row_shifts(galley.rows.len(), &diff.hunks);
-    #[expect(clippy::cast_precision_loss, reason = "line counts are small")]
-    let pixels = |lines: usize| lines as f32 * line_height;
-    for (row, shift) in galley.rows.iter_mut().zip(shifts) {
-        row.pos.y += pixels(shift);
-    }
-    galley.rect.max.y += pixels(total);
-    galley.mesh_bounds.max.y += pixels(total);
+/// What the lines are made of.
+#[derive(Clone, Copy)]
+pub(crate) struct LineSource<'a> {
+    pub(crate) buf: Buffer<'a>,
+    pub(crate) language: &'a dyn Language,
+    pub(crate) diagnostics: &'a [Diagnostic],
+    pub(crate) search: Option<&'a Matcher>,
 }
 
-/// Builds the galley for `text`.
-fn layout(
-    ui: &egui::Ui,
-    text: &str,
-    language: &dyn Language,
-    diagnostics: &[Diagnostic],
-    search: Option<&Matcher>,
-) -> Arc<egui::Galley> {
-    let font_id = egui::TextStyle::Monospace.resolve(ui.style());
-    let visuals = ui.visuals();
-    let default_color = visuals.text_color();
+impl LineSource<'_> {
+    /// Changes with anything the lines look different for.
+    fn key(&self, ui: &egui::Ui, font: &Font) -> u64 {
+        use std::hash::{Hash, Hasher};
+
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        let text = (!self.language.colors_each_line_alone()).then(|| self.buf.revision());
+        (text, self.search).hash(&mut hasher);
+        for Diagnostic { line, columns, severity, .. } in self.diagnostics {
+            (line, columns, severity).hash(&mut hasher);
+        }
+        font.id.hash(&mut hasher);
+        (ui.visuals().dark_mode, ui.visuals().text_color()).hash(&mut hasher);
+        hasher.finish()
+    }
+}
+
+/// The lines of this frame, made as they are asked for.
+pub(crate) struct Lines<'a> {
+    source: LineSource<'a>,
+    font: egui::FontId,
+    /// The problems by their line, to find a line's without going through all.
+    problems: Vec<&'a Diagnostic>,
+    cache: &'a mut LineCache,
+}
+
+impl<'a> Lines<'a> {
+    pub(crate) fn new(ui: &egui::Ui, font: &Font, source: LineSource<'a>, cache: &'a mut LineCache) -> Self {
+        let key = source.key(ui, font);
+        if cache.key != key || cache.lines.len() > MAX_LINES {
+            *cache = LineCache { key, lines: HashMap::new() };
+        }
+        let mut problems: Vec<&Diagnostic> = source.diagnostics.iter().collect();
+        problems.sort_by_key(|problem| problem.line);
+        Self { source, font: font.id.clone(), problems, cache }
+    }
+
+    /// Line `line` laid out.
+    pub(crate) fn galley(&mut self, ui: &egui::Ui, line: usize) -> Arc<egui::Galley> {
+        let job = self.line(ui, line).job.clone();
+        ui.fonts_mut(|fonts| fonts.layout_job(job))
+    }
+
+    /// The runs of one color of line `line`, for the minimap.
+    pub(crate) fn bars(&mut self, ui: &egui::Ui, line: usize) -> &[Bar] {
+        let Line { job, bars } = self.line(ui, line);
+        bars.get_or_insert_with(|| super::minimap::bars_of(job))
+    }
+
+    fn line(&mut self, ui: &egui::Ui, line: usize) -> &mut Line {
+        let Self { source, font, problems, cache } = self;
+        let made = || Line { job: editor_line(ui.visuals(), *source, (font, problems), line), bars: None };
+        match cache.lines.entry(line) {
+            Entry::Occupied(kept) => {
+                let kept = kept.into_mut();
+                if kept.job.text != source.buf.line(line) {
+                    *kept = made();
+                }
+                kept
+            }
+            Entry::Vacant(free) => free.insert(made()),
+        }
+    }
+}
+
+/// Line `line_no` of the editor: its colors, its problems underlined, its search matches marked.
+fn editor_line(
+    visuals: &egui::Visuals,
+    source: LineSource<'_>,
+    (font, problems): (&egui::FontId, &[&Diagnostic]),
+    line_no: usize,
+) -> LayoutJob {
+    let line = source.buf.line(line_no);
+    // Per-char style; lines are short so this is simpler than merging ranges.
+    // e.g., `0.5 animmotion` -> [orange x3, default, blue x10]
+    let mut styles = vec![(visuals.text_color(), None, Color32::TRANSPARENT); line.chars().count()];
+
+    for (columns, color) in source.language.highlight_at(line_no, line, visuals) {
+        fill(&mut styles, columns, |style| style.0 = color);
+    }
+    let first = problems.partition_point(|problem| problem.line < line_no);
+    for problem in problems.iter().skip(first).take_while(|problem| problem.line == line_no) {
+        // An empty range (e.g., a missing value at the line end) still gets one visible char.
+        let start = problem.columns.start;
+        let end = problem.columns.end.max(start.saturating_add(1));
+        let color = problem.severity.color(visuals);
+        fill(&mut styles, start..end, |style| style.1 = Some(color));
+    }
+    // e.g., Vim `/foo`: every `foo` gets a background.
     let match_bg = search_match_color(visuals);
-
-    let mut job = LayoutJob::default();
-    job.wrap.max_width = f32::INFINITY;
-
-    // Once per line of each edit: the same three buffers, and the problems found by their line instead
-    // of going through all of them for each.
-    let (mut colors, mut underlines, mut backgrounds) = (Vec::new(), Vec::new(), Vec::new());
-    let mut by_line: Vec<&Diagnostic> = diagnostics.iter().collect();
-    by_line.sort_by_key(|diagnostic| diagnostic.line);
-
-    for (line_no, line) in text.split('\n').enumerate() {
-        if line_no > 0 {
-            job.append("\n", 0.0, format(&font_id, default_color, None));
-        }
-
-        // Per-char style; lines are short so this is simpler than merging ranges.
-        // e.g., `0.5 animmotion` -> [orange x3, default, blue x10]
-        let len = line.chars().count();
-        colors.clear();
-        colors.resize(len, default_color);
-        underlines.clear();
-        underlines.resize(len, None);
-        backgrounds.clear();
-        backgrounds.resize(len, Color32::TRANSPARENT);
-
-        for (columns, color) in language.highlight_at(line_no, line, visuals) {
-            fill(&mut colors, columns, color);
-        }
-        let first = by_line.partition_point(|diagnostic| diagnostic.line < line_no);
-        for diagnostic in by_line[first..].iter().take_while(|diagnostic| diagnostic.line == line_no) {
-            // An empty range (e.g., a missing value at the line end) still gets one visible char.
-            let start = diagnostic.columns.start;
-            let end = diagnostic.columns.end.max(start + 1);
-            fill(&mut underlines, start..end, Some(diagnostic.severity.color(visuals)));
-        }
-        // e.g., Vim `/foo`: every `foo` gets a background.
-        for columns in search.map(|m| m.find_all(line)).unwrap_or_default() {
-            fill(&mut backgrounds, columns, match_bg);
-        }
-
-        append_runs(&mut job, line, |i| (colors[i], underlines[i], backgrounds[i]), &font_id);
+    for columns in source.search.map(|matcher| matcher.find_all(line)).unwrap_or_default() {
+        fill(&mut styles, columns, |style| style.2 = match_bg);
     }
 
-    ui.fonts_mut(|fonts| fonts.layout_job(job))
+    let mut job = LayoutJob { text: String::with_capacity(line.len()), ..LayoutJob::default() };
+    job.wrap.max_width = f32::INFINITY;
+    append_runs(&mut job, line, &styles, font);
+    job
 }
 
 /// One highlighted line, for drawing code outside the editor.
@@ -155,53 +168,42 @@ pub fn line_job_at(ui: &egui::Ui, line_no: usize, line: &str, language: &dyn Lan
 /// `line` in its `colored` ranges, the rest in the text color.
 ///
 /// Drawing code asks for each visible line in every frame: only what the job keeps is allocated, and the colors.
-fn job_of(ui: &egui::Ui, line: &str, colored: Vec<(std::ops::Range<usize>, Color32)>) -> LayoutJob {
+fn job_of(ui: &egui::Ui, line: &str, colored: Vec<(Range<usize>, Color32)>) -> LayoutJob {
     let font_id = egui::TextStyle::Monospace.resolve(ui.style());
 
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
     job.text.reserve(line.len());
-    job.sections.reserve(2 * colored.len() + 1); // Each range, and what is between them.
+    job.sections.reserve(colored.len().saturating_mul(2).saturating_add(1)); // Each range, and what is between them.
 
-    let mut colors = vec![ui.visuals().text_color(); line.chars().count()];
+    let mut styles = vec![(ui.visuals().text_color(), None, Color32::TRANSPARENT); line.chars().count()];
     for (columns, color) in colored {
-        fill(&mut colors, columns, color);
+        fill(&mut styles, columns, |style| style.0 = color);
     }
-    append_runs(&mut job, line, |i| (colors[i], None, Color32::TRANSPARENT), &font_id);
+    append_runs(&mut job, line, &styles, &font_id);
     job
-}
-
-fn fill<T: Copy>(slots: &mut [T], range: std::ops::Range<usize>, value: T) {
-    let end = range.end.min(slots.len());
-    if range.start < end {
-        slots[range.start..end].fill(value);
-    }
 }
 
 /// The color, the underline and the background of a char.
 type CharStyle = (Color32, Option<Color32>, Color32);
 
-/// Emits one section per run of chars that share the same style. `style`: of the char at a column.
-fn append_runs(job: &mut LayoutJob, line: &str, style: impl Fn(usize) -> CharStyle, font_id: &egui::FontId) {
-    let mut append = |run: std::ops::Range<usize>, (color, underline, background): CharStyle| {
-        let format = egui::TextFormat { background, ..format(font_id, color, underline) };
-        job.append(&line[run], 0.0, format);
-    };
-
-    let mut run = None; // (the byte it starts at, its style)
-    for (column, (at, _)) in line.char_indices().enumerate() {
-        let next = style(column);
-        match run {
-            Some((_, current)) if current == next => {}
-            Some((start, current)) => {
-                append(start..at, current);
-                run = Some((at, next));
-            }
-            None => run = Some((at, next)),
-        }
+/// Changes the style of the chars at `columns`, those there are.
+fn fill(styles: &mut [CharStyle], columns: Range<usize>, change: impl Fn(&mut CharStyle)) {
+    let columns = columns.start..columns.end.min(styles.len());
+    for style in styles.get_mut(columns).unwrap_or_default() {
+        change(style);
     }
-    if let Some((start, current)) = run {
-        append(start..line.len(), current);
+}
+
+/// Emits one section per run of chars that share the same style. `styles`: of each char of `line`.
+fn append_runs(job: &mut LayoutJob, line: &str, styles: &[CharStyle], font_id: &egui::FontId) {
+    let mut rest = line;
+    for run in styles.chunk_by(|a, b| a == b) {
+        let Some(&(color, underline, background)) = run.first() else { continue };
+        let end = rest.char_indices().nth(run.len()).map_or(rest.len(), |(at, _)| at);
+        let (text, after) = rest.split_at(end);
+        job.append(text, 0.0, egui::TextFormat { background, ..format(font_id, color, underline) });
+        rest = after;
     }
 }
 
@@ -225,38 +227,70 @@ fn format(font_id: &egui::FontId, color: Color32, underline: Option<Color32>) ->
 
 #[cfg(test)]
 mod tests {
-    use egui::text::CCursor;
-
     use super::*;
-    use crate::inline_diff::DiffHunk;
+    use crate::{Severity, document::Document};
 
     struct Plain;
     impl Language for Plain {}
 
-    /// Two old lines above line 1: lines 1 and 2 move down, and positions still map to chars.
+    /// A run per style: what is found, and a problem past the line's end, which has nothing to show on.
     #[test]
-    fn the_gap_for_old_lines_keeps_cursor_positions_right() {
-        egui::__run_test_ui(|ui| {
-            let text = "aa\nbb\ncc";
-            let hunk = DiffHunk { new_lines: 1..1, old_lines: vec![String::new(), String::new()], changes: Vec::new() };
-            let diff = InlineDiff { hunks: vec![hunk] };
+    fn a_line_has_its_matches_and_problems() {
+        let document = Document::of("日 ab\nab");
+        let buf = document.buffer("日 ab\nab");
+        let problem = |line, columns| Diagnostic { line, columns, severity: Severity::Error, message: String::new() };
+        let problems = [problem(1, 0..0), problem(0, 9..9)];
+        let search = Matcher::with_options("b", false, false);
+        let source = LineSource { buf, language: &Plain, diagnostics: &problems, search: search.as_ref() };
+        let runs = |line| {
+            let visuals = egui::Visuals::dark();
+            let font = egui::FontId::monospace(12.0);
+            let job = editor_line(&visuals, source, (&font, &[&problems[1], &problems[0]]), line);
+            let styles = job.sections.iter().map(|section| {
+                let found = section.format.background != Color32::TRANSPARENT;
+                (section.byte_range.end.0, found, section.format.underline != Stroke::NONE)
+            });
+            styles.collect::<Vec<_>>()
+        };
+        assert_eq!(runs(0), [(5, false, false), (6, true, false)]);
+        assert_eq!(runs(1), [(1, false, true), (2, true, false)], "the char at an empty problem");
+    }
+    /// Counts how often it colors a line.
+    #[derive(Default)]
+    struct Counted {
+        colored: std::cell::Cell<usize>,
+        reads_all: bool,
+    }
 
-            let plain = cached(&mut LayoutCache::default(), ui, text, &Plain, &[], None, None);
-            let shifted = cached(&mut LayoutCache::default(), ui, text, &Plain, &[], None, Some(&diff));
-            let height = plain.rows[0].rect().height();
-            let top = |galley: &egui::Galley, row: usize| galley.rows[row].rect().top();
+    impl Language for Counted {
+        fn highlight(&self, _line: &str, _visuals: &egui::Visuals) -> Vec<(Range<usize>, Color32)> {
+            self.colored.set(self.colored.get() + 1);
+            Vec::new()
+        }
 
-            assert!((top(&shifted, 0) - top(&plain, 0)).abs() < 0.01);
-            assert!((top(&shifted, 1) - 2.0_f32.mul_add(height, top(&plain, 1))).abs() < 0.01);
-            assert!((shifted.rect.height() - 2.0_f32.mul_add(height, plain.rect.height())).abs() < 0.01);
+        fn colors_each_line_alone(&self) -> bool {
+            !self.reads_all
+        }
+    }
 
-            // `b` of line 1 is char 3: the cursor is drawn at the moved row, and a click there finds it.
-            let rect = shifted.pos_from_cursor(CCursor::new(3));
-            assert!((rect.top() - top(&shifted, 1)).abs() < 0.01);
-            assert_eq!(shifted.cursor_from_pos(rect.center().to_vec2()).index.0, 3);
-            // A click in the gap goes to a neighbor line, not a wrong place far away.
-            let in_gap = egui::vec2(0.0, top(&shifted, 1) - height);
-            assert!(shifted.cursor_from_pos(in_gap).index.0 <= 3);
-        });
+    /// An edit colors the line it is in; all in view only for a language that has to read the text.
+    #[test]
+    fn an_edit_colors_its_line() {
+        for (reads_all, colored) in [(false, [3, 3, 4]), (true, [3, 3, 6])] {
+            let language = Counted { reads_all, ..Counted::default() };
+            let (mut cache, mut document) = (LineCache::default(), Document::default());
+            let counts = ["a\nb\nc", "a\nb\nc", "a\nbx\nc"].map(|text| {
+                document.sync(text, crate::document::Seen::default());
+                egui::__run_test_ui(|ui| {
+                    let source =
+                        LineSource { buf: document.buffer(text), language: &language, diagnostics: &[], search: None };
+                    let mut lines = Lines::new(ui, &Font::of(ui), source, &mut cache);
+                    let texts: Vec<_> = (0..3).map(|line| lines.line(ui, line).job.text.clone()).collect();
+                    assert_eq!(texts.join("\n"), text);
+                });
+                language.colored.get()
+            });
+            assert_eq!(counts, colored);
+        }
     }
 }

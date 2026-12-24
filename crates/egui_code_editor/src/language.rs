@@ -67,6 +67,14 @@ pub trait Language {
         self.highlight(line, visuals)
     }
 
+    /// Is a line colored by its text and its number alone? Then an edit colors only the lines it is in.
+    ///
+    /// `false` for a language that read the whole text before: an edit may change what a line far from
+    /// it is, e.g. a count that says how many of the next lines are numbers.
+    fn colors_each_line_alone(&self) -> bool {
+        true
+    }
+
     /// Completion candidates at `column`.
     fn complete(&self, line: &str, column: usize) -> CompletionList {
         let _ = (line, column);

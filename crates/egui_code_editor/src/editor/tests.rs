@@ -1,15 +1,13 @@
-use egui::text::{CCursor, CCursorRange};
-
-use super::{popups::apply_quick_fix, text::sorted_chars, *};
+use super::{popups::apply_quick_fix, *};
 use crate::{Indent, QuickFix};
 
 #[test]
 fn quick_fix_replaces_columns_of_its_line() {
-    let mut text = "first\nabc def".to_owned();
+    let mut editing = Editing::of("first\nabc def");
     let fix = QuickFix { title: String::new(), line: 1, columns: 4..7, new_text: "XY".to_owned() };
     // `first\n` is 6 chars, then `abc ` is 4.
-    assert_eq!(apply_quick_fix(&mut text, &fix), 10);
-    assert_eq!(text, "first\nabc XY");
+    assert_eq!(apply_quick_fix(&mut editing, &fix), 10);
+    assert_eq!(editing.buf().text, "first\nabc XY");
 }
 
 /// Shows an editor for pointer events, one frame at a time.
@@ -86,14 +84,11 @@ impl Frames {
     }
 
     fn select(&self, from: usize, to: usize) {
-        let mut edit = egui::TextEdit::load_state(&self.ctx, self.id).unwrap_or_default();
-        edit.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(from), CCursor::new(to))));
-        edit.store(&self.ctx, self.id);
+        Selection { anchor: from, head: to }.store(&self.ctx, self.id);
     }
 
     fn selection(&self) -> std::ops::Range<usize> {
-        let edit = egui::TextEdit::load_state(&self.ctx, self.id).unwrap();
-        sorted_chars(&edit.cursor.char_range().unwrap())
+        cursor::selection(&self.ctx, self.id).unwrap()
     }
 
     fn move_to(&mut self, pos: egui::Pos2) {
@@ -128,7 +123,6 @@ fn the_right_button_on_the_selection_keeps_it() {
     assert_eq!(frames.selection(), 0..12, "on the release");
     frames.frame(Vec::new());
     assert_eq!(frames.selection(), 0..12, "after it");
-    assert_eq!(frames.state.held_selection, None);
 }
 
 #[test]
@@ -488,26 +482,6 @@ third",
     frames.frame(Vec::new());
     assert!(!frames.state.palette.open);
     assert_eq!(frames.selection(), 8..8, "at `second` of line 2");
-}
-
-/// The peek floats under its line: from the line's bottom, the lines below staying where they are.
-#[test]
-fn the_peek_opens_under_its_line() {
-    let ctx = egui::Context::default();
-    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-        let font = egui::FontId::monospace(14.0);
-        let galley = ui.painter().layout_no_wrap(
-            "a
-b
-c"
-            .to_owned(),
-            font,
-            egui::Color32::WHITE,
-        );
-        assert_eq!(text::line_bottom(&galley, 1), galley.rows[1].rect().bottom());
-        assert_eq!(text::line_bottom(&galley, 9), galley.rows[2].rect().bottom(), "past the end: the last");
-    });
-    output.textures_delta.clear();
 }
 
 /// The references' peek has the keys while it is open: `j` the next line, `Esc` closes it, and

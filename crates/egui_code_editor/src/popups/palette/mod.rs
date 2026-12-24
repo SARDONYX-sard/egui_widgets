@@ -14,7 +14,7 @@
 
 pub(crate) mod ui;
 
-use crate::{EditorFeatures, Keymap};
+use crate::{EditorFeatures, Keymap, document::Buffer};
 
 /// A command the host adds to the palette, e.g. `EditorAction::new("save", "Save")`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -318,31 +318,34 @@ pub(crate) fn mode(query: &str) -> (Mode, &str) {
 }
 
 /// The 0-based line of `:42`'s `42`, kept in the text. `None`: not a number.
-pub(crate) fn line_of(rest: &str, text: &str) -> Option<usize> {
+pub(crate) fn line_of(rest: &str, buf: Buffer<'_>) -> Option<usize> {
     let line: usize = rest.trim().parse().ok()?;
-    Some(line.saturating_sub(1).min(text.split('\n').count().saturating_sub(1)))
+    Some(line.saturating_sub(1).min(buf.line_count().saturating_sub(1)))
 }
 
 /// The most lines the find mode lists.
 const MAX_FOUND: usize = 200;
 
-/// The lines of `text` with `query` in them (ASCII case ignored), as `(line, column, the line)`, the
-/// first [`MAX_FOUND`]. Nothing for an empty query.
+/// The lines with `query` in them (case ignored), as `(line, column, the line)`, the first
+/// [`MAX_FOUND`]. Nothing for an empty query.
 ///
 /// e.g. `a\n  Speed\nb`, `speed` -> `[(1, 2, "  Speed")]`
-pub(crate) fn find_lines<'t>(text: &'t str, query: &str) -> Vec<(usize, usize, &'t str)> {
+pub(crate) fn find_lines<'t>(buf: Buffer<'t>, query: &str) -> Vec<(usize, usize, &'t str)> {
     if query.trim().is_empty() {
         return Vec::new();
     }
-    let needle = query.to_ascii_lowercase();
-    let mut found = Vec::new();
-    for (line_no, line) in text.split('\n').enumerate() {
-        let lower = line.to_ascii_lowercase();
-        if let Some(at) = lower.find(&needle) {
-            found.push((line_no, line[..at].chars().count(), line));
-            if found.len() == MAX_FOUND {
-                break;
-            }
+    let Ok(regex) = regex::RegexBuilder::new(&regex::escape(query)).case_insensitive(true).build() else {
+        return Vec::new();
+    };
+    let mut found: Vec<(usize, usize, &str)> = Vec::new();
+    for at in regex.find_iter(buf.text) {
+        let pos = buf.pos(buf.char_of_byte(at.start()));
+        if found.last().is_some_and(|(line, ..)| *line == pos.line) {
+            continue; // once per line
+        }
+        found.push((pos.line, pos.column, buf.line(pos.line)));
+        if found.len() == MAX_FOUND {
+            break;
         }
     }
     found
@@ -432,7 +435,7 @@ impl Palette {
             self.selected = self.selected.checked_sub(1).unwrap_or(last);
         }
         if keys.down {
-            self.selected = if self.selected >= last { 0 } else { self.selected + 1 };
+            self.selected = if self.selected >= last { 0 } else { self.selected.saturating_add(1) };
         }
         self.scroll_to_selected |= keys.up || keys.down;
         if keys.enter { commands.get(self.selected).copied() } else { None }
@@ -480,8 +483,9 @@ mod tests {
         assert_eq!(mode(">fmt"), (Mode::Commands, "fmt"));
         assert_eq!(mode(":42"), (Mode::Line, "42"));
         assert_eq!(mode("speed"), (Mode::Find, "speed"));
-        let text = "a\n  Speed\nb speed";
-        assert_eq!(find_lines(text, "speed"), [(1, 2, "  Speed"), (2, 2, "b speed")]);
+        let document = crate::document::Document::of("a\n  Speed\nb speed speed");
+        let text = document.buffer("a\n  Speed\nb speed speed");
+        assert_eq!(find_lines(text, "speed"), [(1, 2, "  Speed"), (2, 2, "b speed speed")]);
         assert!(find_lines(text, " ").is_empty(), "nothing to look for");
         assert_eq!(line_of("2", text), Some(1));
         assert_eq!(line_of("99", text), Some(2), "kept in the text");

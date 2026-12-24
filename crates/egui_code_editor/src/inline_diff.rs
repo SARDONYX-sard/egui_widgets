@@ -9,9 +9,8 @@
 //! ```
 //!
 //! # How the old lines fit in
-//! They are not in the text, so cursor positions stay right. After the layout, the rows below them
-//! are moved down ([`row_shifts`]), which leaves a gap they are painted in. egui reads a row's
-//! place from the row, so clicks and cursor moves work across the gaps.
+//! They are not in the text, so cursor positions stay right. The lines below them are drawn further
+//! down ([`Gaps`]), which leaves a gap they are painted in.
 //!
 //! # Going through the changes
 //! As VS Code's diff editor: [`InlineDiff::first_line`] where a diff opens, [`InlineDiff::step`] for
@@ -146,20 +145,51 @@ impl CharChange {
     }
 }
 
-/// How far down each of `row_count` rows moves, in lines, followed by the total.
+/// Where the gaps for the old lines are, to find a line's row without going through the lines.
 ///
-/// e.g., 3 rows, 2 old lines before row 1: `[0, 2, 2]`, total 2.
-pub(crate) fn row_shifts(row_count: usize, hunks: &[DiffHunk]) -> (Vec<usize>, usize) {
-    let mut shifts = Vec::with_capacity(row_count);
-    let mut hunks = hunks.iter().peekable();
-    let mut shift = 0;
-    for row in 0..row_count {
-        while let Some(hunk) = hunks.next_if(|hunk| hunk.new_lines.start <= row) {
-            shift += hunk.old_lines.len();
-        }
-        shifts.push(shift);
+/// e.g., 2 old lines above line 1: line 0 is row 0, line 1 is row 3.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Gaps {
+    /// `(the line below the gap, the old lines in this gap and those above it)`, by line.
+    gaps: Vec<(usize, usize)>,
+}
+
+impl Gaps {
+    pub(crate) fn of(diff: Option<&InlineDiff>) -> Self {
+        let mut above = 0_usize;
+        let hunks = diff.map_or(&[][..], |diff| &diff.hunks).iter().filter(|hunk| !hunk.old_lines.is_empty());
+        let gaps = hunks.map(|hunk| {
+            above = above.saturating_add(hunk.old_lines.len());
+            (hunk.new_lines.start, above)
+        });
+        Self { gaps: gaps.collect() }
     }
-    (shifts, shift + hunks.map(|hunk| hunk.old_lines.len()).sum::<usize>())
+
+    /// The old lines above line `line`.
+    fn above(&self, line: usize) -> usize {
+        let count = self.gaps.partition_point(|(below, _)| *below <= line);
+        count.checked_sub(1).and_then(|last| self.gaps.get(last)).map_or(0, |(_, above)| *above)
+    }
+
+    /// All the old lines.
+    #[inline]
+    pub(crate) fn total(&self) -> usize {
+        self.gaps.last().map_or(0, |(_, above)| *above)
+    }
+
+    /// The row line `line` is drawn in.
+    #[inline]
+    pub(crate) fn row_of(&self, line: usize) -> usize {
+        line.saturating_add(self.above(line))
+    }
+
+    /// The line drawn in row `row`; in a gap, the line below it.
+    pub(crate) fn line_of(&self, row: usize) -> usize {
+        let passed = self.gaps.partition_point(|(below, above)| below.saturating_add(*above) <= row);
+        let above = passed.checked_sub(1).and_then(|last| self.gaps.get(last)).map_or(0, |(_, above)| *above);
+        let line = row.saturating_sub(above);
+        self.gaps.get(passed).map_or(line, |(below, _)| line.min(*below))
+    }
 }
 
 #[cfg(test)]
@@ -172,11 +202,21 @@ mod tests {
 
     #[test]
     fn rows_move_below_the_old_lines() {
-        assert_eq!(row_shifts(3, &[]), (vec![0, 0, 0], 0));
-        assert_eq!(row_shifts(3, &[zone(1, 2)]), (vec![0, 2, 2], 2));
-        assert_eq!(row_shifts(3, &[zone(0, 1), zone(2, 3)]), (vec![1, 1, 4], 4));
+        let rows = |hunks: Vec<DiffHunk>| {
+            let gaps = Gaps::of(Some(&InlineDiff { hunks }));
+            for line in 0..5 {
+                assert_eq!(gaps.line_of(gaps.row_of(line)), line);
+            }
+            ([0, 1, 2].map(|line| gaps.row_of(line)), gaps.total())
+        };
+        assert_eq!(rows(vec![]), ([0, 1, 2], 0));
+        assert_eq!(rows(vec![zone(1, 2)]), ([0, 3, 4], 2));
+        assert_eq!(rows(vec![zone(0, 1), zone(2, 3)]), ([1, 2, 6], 4));
         // After the last line: no row moves, but the text gets taller.
-        assert_eq!(row_shifts(2, &[zone(2, 3)]), (vec![0, 0], 3));
+        assert_eq!(rows(vec![zone(3, 3)]), ([0, 1, 2], 3));
+
+        let gaps = Gaps::of(Some(&InlineDiff { hunks: vec![zone(1, 2)] }));
+        assert_eq!([0, 1, 2, 3, 4].map(|row| gaps.line_of(row)), [0, 1, 1, 1, 2], "in a gap: the line below");
     }
 
     #[test]

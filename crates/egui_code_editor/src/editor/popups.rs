@@ -2,15 +2,16 @@
 
 use super::{
     EditorFrame,
-    cursor::{set_cursor, set_selection},
+    cursor::{Selection, set_cursor, set_selection},
     overlays,
+    placed::Placed,
     state::CodeEditorState,
 };
 use crate::{
     Keymap, Language, QuickFix,
     command::EditorCommand,
+    document::{Buffer, Editing},
     popups::{completion::CompletionPopup, hover::HoverCtx, which_key},
-    text_pos,
     text_pos::LinePos,
 };
 
@@ -41,58 +42,53 @@ pub(crate) fn update_completion_popup(
     frame: EditorFrame<'_>,
     ui: &egui::Ui,
     state: &mut CodeEditorState,
-    text: &str,
+    buf: Buffer<'_>,
     cursor: Option<LinePos>,
     inserting: bool,
     request: (bool, bool),
 ) {
     if frame.features.completion && inserting {
-        update_completion(&mut state.completion, ui, frame.language, text, cursor, request);
+        update_completion(&mut state.completion, ui, frame.language, buf, cursor, request);
     } else {
         state.completion.close();
     }
 }
 
-/// Draws the popup and puts in the item picked by a click or `accept_key`.
-/// Returns whether the text changed.
-#[expect(clippy::too_many_arguments, reason = "each is one piece of this step's data, no natural group")]
+/// Draws the popup and puts in the item picked by a click or `accept_key`. `joins`: as a part of the last
+/// undo step (see [`super::area::Typing::joins`]). Returns the selection then.
 pub(crate) fn accept_completion(
     ui: &egui::Ui,
     id: egui::Id,
     state: &mut CodeEditorState,
-    text: &mut String,
-    anchor: Option<egui::Rect>,
-    accept_key: bool,
-    cursor: &mut Option<LinePos>,
-    response: &egui::Response,
-) -> bool {
+    (editing, joins): (&mut Editing<'_>, bool),
+    (anchor, accept_key): (Option<egui::Rect>, bool),
+) -> Option<Selection> {
     let clicked = anchor.is_some_and(|anchor| state.completion.ui(ui.ctx(), id, anchor));
     if !(clicked || accept_key) {
-        return false;
+        return None;
     }
-    let Some(accepted) = state.completion.accept(text) else { return false };
-    *text = accepted.text;
+    let accepted = state.completion.accept(editing.buf())?;
+    if !joins {
+        editing.begin_step(accepted.replace.end);
+    }
+    editing.replace(accepted.replace, &accepted.insert);
     set_selection(ui.ctx(), id, accepted.select.clone());
-    *cursor = Some(LinePos::from_char_index(text, accepted.select.end));
-    response.request_focus();
-    true
+    Some(accepted.select.into())
 }
 
 /// Draws the quick fix menu and applies the fix picked by a click or `key_fix`.
-/// Returns whether the text changed.
 pub(crate) fn run_quick_fix(
     ctx: &egui::Context,
     id: egui::Id,
     state: &mut CodeEditorState,
-    text: &mut String,
+    editing: &mut Editing<'_>,
     anchor: Option<egui::Rect>,
     key_fix: Option<QuickFix>,
-) -> bool {
+) {
     let clicked = anchor.and_then(|anchor| state.quick_fix.ui(ctx, id, anchor));
-    let Some(fix) = clicked.or(key_fix) else { return false };
-    let at = apply_quick_fix(text, &fix);
-    set_cursor(ctx, id, at);
-    true
+    if let Some(fix) = clicked.or(key_fix) {
+        set_cursor(ctx, id, apply_quick_fix(editing, &fix));
+    }
 }
 
 /// The hover popup (diagnostics and docs). `open_at`: opens it there, not at the pointer.
@@ -100,9 +96,8 @@ pub(crate) fn show_hover(
     frame: EditorFrame<'_>,
     ui: &egui::Ui,
     state: &mut CodeEditorState,
-    text: &str,
+    (buf, placed): (Buffer<'_>, &Placed),
     response: &egui::Response,
-    (galley, galley_pos): (&egui::Galley, egui::Pos2),
     open_at: Option<usize>,
 ) {
     if !(frame.features.hover || frame.features.diagnostics) {
@@ -111,9 +106,8 @@ pub(crate) fn show_hover(
     let hover = HoverCtx {
         id: frame.id,
         response,
-        galley,
-        galley_pos,
-        text,
+        buf,
+        placed,
         language: frame.language,
         diagnostics: frame.underlines,
         with_docs: frame.features.hover,
@@ -125,14 +119,14 @@ pub(crate) fn show_hover(
 pub(crate) fn show_signature(
     frame: EditorFrame<'_>,
     ui: &egui::Ui,
-    text: &str,
+    buf: Buffer<'_>,
     cursor: Option<LinePos>,
     anchor: Option<egui::Rect>,
 ) {
     if frame.features.signature_help
         && let (Some(cursor), Some(anchor)) = (cursor, anchor)
     {
-        overlays::signature_box(ui.ctx(), frame.id, anchor, frame.language, text, cursor);
+        overlays::signature_box(ui.ctx(), frame.id, anchor, frame.language, buf, cursor);
     }
 }
 
@@ -141,25 +135,26 @@ pub(crate) fn update_completion(
     completion: &mut CompletionPopup,
     ui: &egui::Ui,
     language: &dyn Language,
-    text: &str,
+    buf: Buffer<'_>,
     cursor: Option<LinePos>,
     (requested, typed): (bool, bool),
 ) {
     if let Some(cursor) = cursor {
         if requested {
-            completion.refresh(language, text, cursor);
+            completion.refresh(language, buf, cursor);
         } else if typed {
-            completion.on_text_changed(ui, language, text, cursor);
+            completion.on_text_changed(ui, language, buf, cursor);
         }
     }
     completion.follow_cursor(cursor);
 }
 
-/// Applies `fix` to `text`. Returns the char index where it starts, for the cursor.
-pub(crate) fn apply_quick_fix(text: &mut String, fix: &QuickFix) -> usize {
-    let line_start = LinePos { line: fix.line, column: 0 }.to_char_index(text);
-    let start = text_pos::char_to_byte(text, line_start + fix.columns.start);
-    let end = text_pos::char_to_byte(text, line_start + fix.columns.end);
-    text.replace_range(start..end, &fix.new_text);
-    line_start + fix.columns.start
+/// Applies `fix`, as an undo step. Returns the char index where it starts, for the cursor.
+pub(crate) fn apply_quick_fix(editing: &mut Editing<'_>, fix: &QuickFix) -> usize {
+    let char_of = |column| editing.buf().char_of(LinePos { line: fix.line, column });
+    let chars = char_of(fix.columns.start)..char_of(fix.columns.end);
+    let start = chars.start;
+    editing.begin_step(start);
+    editing.replace(chars, &fix.new_text);
+    start
 }

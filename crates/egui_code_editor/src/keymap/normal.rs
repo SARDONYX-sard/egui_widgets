@@ -12,13 +12,19 @@
 //! "The line(s)": every line the selection touches (a selection ending at column 0 does not
 //! include that last line, like VS Code).
 
+use std::ops::Range;
+
 use egui::{
     Key, Modifiers,
     text::{CCursor, CCursorRange},
 };
 
 use super::{KeymapOutput, Scroll};
-use crate::text_pos::LinePos;
+use crate::{
+    document::{Buffer, Editing},
+    editor::comment,
+    text_pos::LinePos,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineOp {
@@ -40,13 +46,13 @@ enum LineOp {
 pub(crate) fn handle(
     ui: &egui::Ui,
     id: egui::Id,
-    text: &mut String,
-    (comment, requests): (Option<crate::Comment>, Option<&[crate::EditorRequest]>),
+    editing: &mut Editing<'_>,
+    (mark, requests): (Option<crate::Comment>, Option<&[crate::EditorRequest]>),
 ) -> KeymapOutput {
     // The host's keys: what it asked for.
     if let Some(requests) = requests {
         let op = requests.iter().find_map(|request| line_op(*request));
-        return op.map_or_else(KeymapOutput::default, |op| run(ui, id, text, op, comment));
+        return op.map_or_else(KeymapOutput::default, |op| run(ui, id, editing, op, mark));
     }
     let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
     let ctrl_shift = Modifiers::COMMAND | Modifiers::SHIFT;
@@ -67,21 +73,21 @@ pub(crate) fn handle(
         .map(|(_, _, op)| op)
     });
     let Some(op) = op else { return KeymapOutput::default() };
-    run(ui, id, text, op, comment)
+    run(ui, id, editing, op, mark)
 }
 
 /// `Ctrl+/` in a keymap of its own (Vim's, as VSCodeVim keeps VS Code's key). `None`: not pressed.
 pub(crate) fn comment_key(
     ui: &egui::Ui,
     id: egui::Id,
-    text: &mut String,
-    (comment, requests): (Option<crate::Comment>, Option<&[crate::EditorRequest]>),
+    editing: &mut Editing<'_>,
+    (mark, requests): (Option<crate::Comment>, Option<&[crate::EditorRequest]>),
 ) -> Option<KeymapOutput> {
     let pressed = match requests {
         Some(_) => crate::request::asked(requests, crate::EditorRequest::ToggleComment),
         None => ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Slash)),
     };
-    pressed.then(|| run(ui, id, text, LineOp::ToggleComment, comment))
+    pressed.then(|| run(ui, id, editing, LineOp::ToggleComment, mark))
 }
 
 /// The line command of a host's request. e.g. `MoveLinesUp` -> `Move { up: true }`
@@ -101,95 +107,105 @@ const fn line_op(request: crate::EditorRequest) -> Option<LineOp> {
 }
 
 /// Does `op` on the lines of the selection.
-fn run(ui: &egui::Ui, id: egui::Id, text: &mut String, op: LineOp, comment: Option<crate::Comment>) -> KeymapOutput {
+fn run(
+    ui: &egui::Ui,
+    id: egui::Id,
+    editing: &mut Editing<'_>,
+    op: LineOp,
+    mark: Option<crate::Comment>,
+) -> KeymapOutput {
     let Some(range) = egui::TextEdit::load_state(ui.ctx(), id).and_then(|s| s.cursor.char_range()) else {
         return KeymapOutput::default();
     };
-    let primary = LinePos::from_char_index(text, range.primary.index.0);
-    let secondary = LinePos::from_char_index(text, range.secondary.index.0);
-    let applied = match op {
-        LineOp::ToggleComment => comment.and_then(|comment| toggle_comment(text, primary, secondary, comment)),
-        op => apply(text, op, primary, secondary),
-    };
-    let Some((new_text, primary, secondary)) = applied else {
+    let buf = editing.buf();
+    let ends = (buf.pos(range.primary.index.0), buf.pos(range.secondary.index.0));
+    let Some(LineEdit { range: replaced, with, ends }) = edit_of(buf, op, ends, mark) else {
         return KeymapOutput::default();
     };
-    *text = new_text;
+    if editing.is_read_only() {
+        return KeymapOutput::default();
+    }
+    editing.begin_step(range.primary.index.0);
+    editing.replace(replaced, &with);
+    editing.begin_step(range.primary.index.0);
 
+    let buf = editing.buf();
+    let at = |pos: LinePos| CCursor::new(buf.char_of(pos));
     let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::two(
-        CCursor::new(secondary.to_char_index(text)),
-        CCursor::new(primary.to_char_index(text)),
-    )));
+    state.cursor.set_char_range(Some(CCursorRange::two(at(ends.1), at(ends.0))));
     state.store(ui.ctx(), id);
-    KeymapOutput { changed: true, scroll: Some(Scroll::IntoView), ..Default::default() }
+    KeymapOutput { scroll: Some(Scroll::IntoView), ..Default::default() }
 }
 
-/// `Ctrl+/` on the lines of the selection (a selection ending at column 0 of a line leaves it out,
-/// as VS Code): the text and the ends, moved with what was put in or taken out.
-fn toggle_comment(
-    text: &str,
-    primary: LinePos,
-    secondary: LinePos,
-    comment: crate::Comment,
-) -> Option<(String, LinePos, LinePos)> {
-    let (start, end) = if primary.line <= secondary.line { (primary, secondary) } else { (secondary, primary) };
-    let last = if end.column == 0 && end.line > start.line { end.line - 1 } else { end.line };
-    let (toggled, edits) = crate::editor::comment::toggle(text, start.line, last, comment)?;
-    let follow = |pos: LinePos| LinePos { column: crate::editor::comment::follow(pos.line, pos.column, &edits), ..pos };
-    Some((toggled, follow(primary), follow(secondary)))
+/// What a line command does: the chars `range` become `with`, and the cursor's ends (primary,
+/// secondary) go to `ends`.
+struct LineEdit {
+    range: Range<usize>,
+    with: String,
+    ends: (LinePos, LinePos),
 }
 
-/// The edited text and the new cursor ends, or `None` when nothing changes (e.g., moving the
-/// first line up).
-fn apply(text: &str, op: LineOp, primary: LinePos, secondary: LinePos) -> Option<(String, LinePos, LinePos)> {
-    let mut lines: Vec<&str> = text.split('\n').collect();
+/// `None` when nothing changes (e.g., moving the first line up).
+fn edit_of(
+    buf: Buffer<'_>,
+    op: LineOp,
+    (primary, secondary): (LinePos, LinePos),
+    mark: Option<crate::Comment>,
+) -> Option<LineEdit> {
     let (start, end) = if primary.line <= secondary.line { (primary, secondary) } else { (secondary, primary) };
     let first = start.line;
-    // A selection that ends at column 0 of a later line does not touch that line.
+    // A selection that ends at column 0 of a later line does not touch that line, as VS Code.
     let last = if end.column == 0 && end.line > start.line { end.line - 1 } else { end.line };
-    let count = last - first + 1;
-    let shift = |pos: LinePos, by: isize| LinePos { line: pos.line.wrapping_add_signed(by), ..pos };
+    let count = buf.line_count();
+    // The chars of the lines `from..=to`, without the last `\n`.
+    let lines = |from: usize, to: usize| buf.line_chars(from).start..buf.line_chars(to).end;
+    let block = buf.slice(lines(first, last));
+    let moved = |to_line: &dyn Fn(usize) -> usize| {
+        let to = |pos: LinePos| LinePos { line: to_line(pos.line), ..pos };
+        (to(primary), to(secondary))
+    };
 
-    match op {
+    Some(match op {
         LineOp::Delete => {
-            lines.drain(first..=last);
-            if lines.is_empty() {
-                lines.push("");
-            }
-            let cursor = LinePos { line: first.min(lines.len() - 1), column: primary.column };
-            Some((lines.join("\n"), cursor, cursor))
+            let range = if last + 1 < count {
+                lines(first, last).start..buf.line_chars(last + 1).start
+            } else {
+                // The last line goes with the `\n` before it.
+                first.checked_sub(1).map_or(0, |before| buf.line_chars(before).end)..buf.len()
+            };
+            let left = count - (last + 1 - first);
+            let cursor = LinePos { line: first.min(left.saturating_sub(1)), column: primary.column };
+            LineEdit { range, with: String::new(), ends: (cursor, cursor) }
         }
         LineOp::Move { up: true } => {
-            if first == 0 {
-                return None;
-            }
-            lines[first - 1..=last].rotate_left(1);
-            Some((lines.join("\n"), shift(primary, -1), shift(secondary, -1)))
+            let above = first.checked_sub(1)?;
+            let with = format!("{block}\n{}", buf.line(above));
+            LineEdit { range: lines(above, last), with, ends: moved(&|line| line - 1) }
         }
         LineOp::Move { up: false } => {
-            if last + 1 >= lines.len() {
-                return None;
-            }
-            lines[first..=last + 1].rotate_right(1);
-            Some((lines.join("\n"), shift(primary, 1), shift(secondary, 1)))
+            let below = Some(last + 1).filter(|below| *below < count)?;
+            let with = format!("{}\n{block}", buf.line(below));
+            LineEdit { range: lines(first, below), with, ends: moved(&|line| line + 1) }
         }
         LineOp::Copy { up } => {
-            let block: Vec<&str> = lines[first..=last].to_vec();
-            lines.splice(last + 1..last + 1, block);
+            let at = lines(first, last).end;
             // Up: the cursor stays on the upper copy; down: it moves to the lower one.
-            #[expect(clippy::cast_possible_wrap, reason = "line counts are small")]
-            let by = if up { 0 } else { count as isize };
-            Some((lines.join("\n"), shift(primary, by), shift(secondary, by)))
+            let by = if up { 0 } else { last + 1 - first };
+            LineEdit { range: at..at, with: format!("\n{block}"), ends: moved(&|line| line + by) }
         }
         LineOp::Insert { above } => {
-            let at = if above { first } else { last + 1 };
-            lines.insert(at, "");
-            let cursor = LinePos { line: at, column: 0 };
-            Some((lines.join("\n"), cursor, cursor))
+            let (line, at) = if above { (first, lines(first, first).start) } else { (last + 1, lines(last, last).end) };
+            let cursor = LinePos { line, column: 0 };
+            LineEdit { range: at..at, with: "\n".to_owned(), ends: (cursor, cursor) }
         }
-        LineOp::ToggleComment => None, // needs the language: see `toggle_comment`
-    }
+        LineOp::ToggleComment => {
+            let (with, edits) = comment::toggle(block, mark?)?;
+            // The ends move with what was put in or taken out.
+            let follow =
+                |pos: LinePos| LinePos { column: comment::follow(pos.line - first, pos.column, &edits), ..pos };
+            LineEdit { range: lines(first, last), with, ends: (follow(primary), follow(secondary)) }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -202,6 +218,13 @@ mod tests {
 
     fn run(text: &str, op: LineOp, cursor: LinePos) -> Option<(String, LinePos)> {
         apply(text, op, cursor, cursor).map(|(text, primary, _)| (text, primary))
+    }
+
+    fn apply(text: &str, op: LineOp, primary: LinePos, secondary: LinePos) -> Option<(String, LinePos, LinePos)> {
+        let mut editing = Editing::of(text);
+        let LineEdit { range, with, ends } = edit_of(editing.buf(), op, (primary, secondary), None)?;
+        editing.replace(range, &with);
+        Some((editing.buf().text.to_owned(), ends.0, ends.1))
     }
 
     #[test]

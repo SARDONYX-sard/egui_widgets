@@ -81,7 +81,7 @@ impl LastSearch {
 impl VimState {
     /// Typing in the prompt: chars, `Backspace`, `Ctrl+U` / `Ctrl+W` (clear / delete a word),
     /// `Enter` (run), `Esc` (cancel).
-    pub(super) fn feed_prompt(&mut self, key: VimKey, exec: &mut Exec) {
+    pub(super) fn feed_prompt(&mut self, key: VimKey, exec: &mut Exec<'_, '_>) {
         let Some(prompt) = &mut self.prompt else { return };
         match key {
             VimKey::Char(c) => prompt.text.push(c),
@@ -113,7 +113,7 @@ impl VimState {
                         };
                         let forward = kind == PromptKind::SearchForward;
                         self.search = Some(LastSearch { pattern, forward, whole_word });
-                        self.jump_to_search(true, 1, &exec.buf);
+                        self.jump_to_search(true, 1, exec.buf());
                     }
                 }
                 return;
@@ -124,22 +124,22 @@ impl VimState {
         if let Some(prompt) = &mut self.prompt
             && prompt.is_search()
         {
-            prompt.matches = Matcher::regex(&prompt.text).map(|m| m.find_all_chars(&exec.buf.chars).len());
+            prompt.matches = Matcher::regex(&prompt.text).map(|m| exec.buf().matches(&m).len());
         }
     }
 
     /// `*` / `#` (`whole`), `g*` / `g#`: search the word under the cursor.
-    pub(super) fn search_word(&mut self, forward: bool, whole: bool, buf: &Buffer) {
+    pub(super) fn search_word(&mut self, forward: bool, whole: bool, buf: Buffer<'_>) {
         let Some(word) = buf.keyword_at(self.cursor) else {
             self.message = Some("No string under cursor".to_string());
             return;
         };
-        self.search = Some(LastSearch { pattern: word, forward, whole_word: whole });
+        self.search = Some(LastSearch { pattern: word.to_owned(), forward, whole_word: whole });
         self.jump_to_search(true, 1, buf);
     }
 
     /// Moves to the next match (records a jump), like `n` as a plain command.
-    fn jump_to_search(&mut self, same_direction: bool, count: usize, buf: &Buffer) {
+    fn jump_to_search(&mut self, same_direction: bool, count: usize, buf: Buffer<'_>) {
         if let Some(at) = self.search_target(same_direction, count, buf) {
             self.marks.push_jump(self.cursor);
             self.cursor = at;
@@ -149,7 +149,7 @@ impl VimState {
 
     /// `n` (`same_direction: true`) / `N`: the match `count` steps away from the cursor,
     /// wrapping around. Shows `[i/n]` (or "not found") in the status line.
-    pub(super) fn search_target(&mut self, same_direction: bool, count: usize, buf: &Buffer) -> Option<usize> {
+    pub(super) fn search_target(&mut self, same_direction: bool, count: usize, buf: Buffer<'_>) -> Option<usize> {
         let Some(last) = &self.search else {
             self.message = Some("No previous search".to_string());
             return None;
@@ -157,7 +157,7 @@ impl VimState {
         let matcher = last.matcher()?;
         let forward = last.forward == same_direction;
 
-        let matches = matcher.find_all_chars(&buf.chars);
+        let matches = buf.matches(&matcher);
         let mut at = self.cursor;
         for _ in 0..count {
             let Some(next) = next_match(&matches, at, forward) else {
@@ -185,8 +185,8 @@ impl VimState {
     }
 
     /// `gx`: open the URL under the cursor in the browser.
-    pub(super) fn open_url(&mut self, exec: &Exec) {
-        match url_at(&exec.buf.chars, self.cursor) {
+    pub(super) fn open_url(&mut self, exec: &Exec<'_, '_>) {
+        match url_at(exec.buf(), self.cursor) {
             Some(url) => exec.ctx.open_url(egui::OpenUrl::new_tab(url)),
             None => self.message = Some("No URL under the cursor".to_string()),
         }
@@ -195,43 +195,40 @@ impl VimState {
 
 /// The URL around `at`: the non-blank word, without surrounding brackets/quotes and trailing
 /// punctuation. e.g., `see <https://example.com/a>.` -> `https://example.com/a`
-fn url_at(chars: &[char], at: usize) -> Option<String> {
-    let is_delimiter = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '`');
-    if chars.get(at).is_none_or(|&c| is_delimiter(c)) {
+fn url_at(buf: Buffer<'_>, at: usize) -> Option<&str> {
+    let is_in = |c: &char| !(c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '`'));
+    if !buf.char_at(at).is_some_and(|c| is_in(&c)) {
         return None;
     }
-    let start = chars[..at].iter().rposition(|&c| is_delimiter(c)).map_or(0, |i| i + 1);
-    let end = chars[at..].iter().position(|&c| is_delimiter(c)).map_or(chars.len(), |i| at + i);
+    let start = at - buf.before(at).chars().rev().take_while(is_in).count();
+    let end = at + buf.from(at).chars().take_while(is_in).count();
 
-    let word: String = chars[start..end].iter().collect();
-    let word = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
-    let is_url = ["https://", "http://", "file://"].iter().any(|scheme| word.starts_with(scheme));
-    is_url.then(|| word.to_string())
+    let word = buf.slice(start..end).trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    ["https://", "http://", "file://"].iter().any(|scheme| word.starts_with(scheme)).then_some(word)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn chars(s: &str) -> Vec<char> {
-        s.chars().collect()
-    }
+    use crate::document::Document;
 
     #[test]
     fn finds_url_under_cursor() {
-        let text = chars("see <https://example.com/a>. ok");
-        assert_eq!(url_at(&text, 10).as_deref(), Some("https://example.com/a"));
-        assert_eq!(url_at(&text, 1), None); // `see`
-        assert_eq!(url_at(&text, 3), None); // space
+        let text = "see <https://example.com/a>. ok";
+        let document = Document::of(text);
+        let url_at = |at| url_at(document.buffer(text), at);
+        assert_eq!(url_at(10), Some("https://example.com/a"));
+        assert_eq!(url_at(1), None); // `see`
+        assert_eq!(url_at(3), None); // space
     }
 
     /// `/` is a regex; `*` searches its word as text.
     #[test]
     fn a_search_is_a_regex_and_a_star_is_text() {
-        let text = chars(r"#0106 a.b #12");
+        let text = r"#0106 a.b #12";
         let slash = LastSearch { pattern: r"#\d+".to_owned(), forward: true, whole_word: false };
-        assert_eq!(slash.matcher().unwrap().find_all_chars(&text), vec![0..5, 10..13]);
+        assert_eq!(slash.matcher().unwrap().find_all(text), vec![0..5, 10..13]);
         let star = LastSearch { pattern: "a.b".to_owned(), forward: true, whole_word: true };
-        assert_eq!(star.matcher().unwrap().find_all_chars(&chars("a.b axb")), vec![0..3]);
+        assert_eq!(star.matcher().unwrap().find_all("a.b axb"), vec![0..3]);
     }
 }

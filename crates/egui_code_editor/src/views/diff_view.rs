@@ -117,7 +117,7 @@ impl DiffView {
         let editor_id = crate::editor_id(id_salt);
 
         egui::Panel::bottom(("diff_view_status", id_salt)).show(ui, |ui| {
-            crate::status_line(ui, &self.state, keymap, &self.text);
+            crate::status_line(ui, &self.state, keymap);
         });
 
         let focus = std::mem::take(&mut self.focus);

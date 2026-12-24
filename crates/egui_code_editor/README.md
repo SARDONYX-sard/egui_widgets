@@ -16,7 +16,7 @@ let output = CodeEditor::new("my_editor", &mut text)
     .show(ui, &mut state);
 
 // Optional: the keymap status line, e.g. `[ NORMAL ]  recording @a` (colored by mode).
-egui_code_editor::status_line(ui, &state, Keymap::Vim, &text);
+egui_code_editor::status_line(ui, &state, Keymap::Vim);
 ```
 
 To see the parts together, as a small VS Code (explorer, preview tabs, editor, diff tab, search):

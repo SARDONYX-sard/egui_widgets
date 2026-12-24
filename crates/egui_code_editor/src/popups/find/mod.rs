@@ -31,6 +31,8 @@ use egui::{Key, Modifiers};
 
 use crate::{
     Keymap,
+    document::{Buffer, Editing},
+    editor::cursor::{selection, show_selection},
     search::{Matcher, is_word, next_match},
 };
 
@@ -51,8 +53,7 @@ pub(crate) struct FindBar {
     pub(crate) focus_field: bool,
     /// Char index the incremental search starts from (the cursor when the bar opened).
     pub(crate) origin: usize,
-    /// The match selected last. Remembered here because egui collapses the selection of an
-    /// unfocused `TextEdit` to its end, so the editor's selection cannot tell where it starts.
+    /// The match selected last.
     pub(crate) current: Option<Range<usize>>,
     /// `.*`: the query is a regex (as VS Code's toggle). Off: text.
     pub(crate) regex: bool,
@@ -73,12 +74,12 @@ impl FindBar {
     }
 
     /// Opens the find bar, pre-filled with a one-line selection like VS Code.
-    pub(crate) fn open_find(&mut self, ctx: &egui::Context, id: egui::Id, text: &str) {
+    pub(crate) fn open_find(&mut self, ctx: &egui::Context, id: egui::Id, buf: Buffer<'_>) {
         let selection = selection(ctx, id);
         if let Some(range) = selection.clone().filter(|r| !r.is_empty()) {
-            let selected: String = text.chars().skip(range.start).take(range.len()).collect();
+            let selected = buf.slice(range);
             if !selected.contains('\n') {
-                self.query = selected;
+                selected.clone_into(&mut self.query);
             }
         }
         self.open_as(Kind::Find, selection.as_ref());
@@ -89,7 +90,7 @@ impl FindBar {
         self.open_as(Kind::GotoLine, selection(ctx, id).as_ref());
     }
 
-    /// Global keys. Call before the `TextEdit`. `editor_focus`: the editor has the keyboard.
+    /// Global keys. Call before the text area. `editor_focus`: the editor has the keyboard.
     ///
     /// Only for [`Keymap::Normal`]: Vim uses these keys itself (e.g., `Ctrl+F` = page down).
     ///
@@ -100,7 +101,7 @@ impl FindBar {
         keymap: Keymap,
         ui: &egui::Ui,
         id: egui::Id,
-        text: &str,
+        buf: Buffer<'_>,
         (editor_focus, requests): (bool, Option<&[crate::EditorRequest]>),
     ) {
         if keymap != Keymap::Normal {
@@ -139,23 +140,22 @@ impl FindBar {
         let selection = selection(ui.ctx(), id);
 
         if find || replace {
-            self.open_find(ui.ctx(), id, text);
+            self.open_find(ui.ctx(), id, buf);
             self.replacing |= replace; // `Ctrl+F` keeps it as it was, as VS Code's
         }
         if goto {
             self.open_go_to_line(ui.ctx(), id);
         }
         if word && let Some(at) = selection.as_ref().map(|r| r.start) {
-            let chars: Vec<char> = text.chars().collect();
-            if let Some(word) = word_at(&chars, at) {
-                self.query = word;
+            if let Some(word) = word_at(buf, at) {
+                word.clone_into(&mut self.query);
                 self.open_as(Kind::Find, selection.as_ref());
                 self.focus_field = false; // keep typing in the editor
-                self.jump(ui.ctx(), id, text, true);
+                self.jump(ui.ctx(), id, buf, true);
             }
         }
         if next || prev {
-            self.jump(ui.ctx(), id, text, next);
+            self.jump(ui.ctx(), id, buf, next);
         }
         if escape {
             self.open = None;
@@ -169,81 +169,76 @@ impl FindBar {
     }
 
     /// While typing: select the first match at or after where the search started.
-    pub(crate) fn select_from_origin(&mut self, ctx: &egui::Context, id: egui::Id, text: &str) {
+    pub(crate) fn select_from_origin(&mut self, ctx: &egui::Context, id: egui::Id, buf: Buffer<'_>) {
         let Some(matcher) = self.matcher() else { return };
-        let matches = matcher.find_all(text);
-        let at = matches.iter().find(|m| m.start >= self.origin).or_else(|| matches.first());
-        if let Some(range) = at.cloned() {
-            self.select(ctx, id, range);
-        }
+        self.select_at(ctx, id, &buf.matches(&matcher), self.origin);
+    }
+
+    /// Selects the first of `matches` at or after the char `at`, else the first of all. Returns whether
+    /// there is any.
+    fn select_at(&mut self, ctx: &egui::Context, id: egui::Id, matches: &[Range<usize>], at: usize) -> bool {
+        let next = matches.partition_point(|found| found.start < at);
+        let found = matches.get(next).or_else(|| matches.first()).cloned();
+        found.map(|range| self.select(ctx, id, range)).is_some()
     }
 
     /// Selects the next (`forward`) or previous match, wrapping around. It starts from the
     /// current match, or from the cursor once the user moved it.
-    pub(crate) fn jump(&mut self, ctx: &egui::Context, id: egui::Id, text: &str, forward: bool) {
+    pub(crate) fn jump(&mut self, ctx: &egui::Context, id: egui::Id, buf: Buffer<'_>, forward: bool) {
         let Some(matcher) = self.matcher() else { return };
-        let from = self.current_match(ctx, id, text).or_else(|| selection(ctx, id)).map_or(0, |r| r.start);
-        if let Some(range) = next_match(&matcher.find_all(text), from, forward) {
+        let matches = buf.matches(&matcher);
+        let from = self.current_in(ctx, id, &matches).or_else(|| selection(ctx, id)).map_or(0, |r| r.start);
+        if let Some(range) = next_match(&matches, from, forward) {
             self.select(ctx, id, range);
         }
     }
 
+    /// Selects `range` in the editor and scrolls it into view, **without** taking the focus (the user
+    /// keeps typing in the find field).
     pub(crate) fn select(&mut self, ctx: &egui::Context, id: egui::Id, range: Range<usize>) {
-        select(ctx, id, range.clone());
+        show_selection(ctx, id, range.clone());
         self.current = Some(range);
     }
 
     /// Replaces the current match and selects the next one; without a current match, only selects
-    /// the next one (as VS Code's first `Replace`). Returns whether `text` changed.
-    pub(crate) fn replace_current(&mut self, ctx: &egui::Context, id: egui::Id, text: &mut String) -> bool {
-        let Some(matcher) = self.matcher() else { return false };
-        let Some(current) = self.current_match(ctx, id, text) else {
-            self.jump(ctx, id, text, true);
-            return false;
+    /// the next one (as VS Code's first `Replace`).
+    pub(crate) fn replace_current(&mut self, ctx: &egui::Context, id: egui::Id, editing: &mut Editing<'_>) {
+        let Some(matcher) = self.matcher() else { return };
+        let buf = editing.buf();
+        let Some(current) = self.current_in(ctx, id, &buf.matches(&matcher)) else {
+            self.jump(ctx, id, buf, true);
+            return;
         };
-        let (replaced, count) = matcher.replace(text, &self.replacement, Some(current.start));
-        if count == 0 {
-            return false;
-        }
-        // What was put in: the new text's chars less those kept around it.
-        let kept = text.chars().count() - current.len();
-        let end = current.start + (replaced.chars().count() - kept);
-        *text = replaced;
+        let Some(with) = matcher.replacement(buf.text, buf.byte_of(current.start), &self.replacement) else { return };
+
+        editing.begin_step(current.end);
+        let end = editing.replace(current, &with);
+        editing.begin_step(end);
         // The next one after what was put in (which may match itself, e.g. `a` -> `aa`).
-        let matches = matcher.find_all(text);
-        let next = matches.iter().find(|m| m.start >= end).or_else(|| matches.first()).cloned();
-        if let Some(next) = next {
-            self.select(ctx, id, next);
-        } else {
-            select(ctx, id, end..end);
+        let matches = editing.buf().matches(&matcher);
+        if !self.select_at(ctx, id, &matches, end) {
+            show_selection(ctx, id, end..end);
             self.current = None;
         }
-        true
     }
 
-    /// Replaces every match. Returns whether `text` changed.
-    pub(crate) fn replace_all(&mut self, ctx: &egui::Context, id: egui::Id, text: &mut String) -> bool {
-        let Some(matcher) = self.matcher() else { return false };
-        let (replaced, count) = matcher.replace(text, &self.replacement, None);
+    /// Replaces every match, as one undo step.
+    pub(crate) fn replace_all(&mut self, ctx: &egui::Context, id: egui::Id, editing: &mut Editing<'_>) {
+        let Some(matcher) = self.matcher() else { return };
+        let (replaced, count) = matcher.replace_all(editing.buf().text, &self.replacement);
         if count == 0 {
-            return false;
+            return;
         }
-        *text = replaced;
+        let at = selection(ctx, id).map_or(0, |range| range.start);
+        editing.set_text(&replaced, at);
         // Where the cursor was, within the new text.
-        let at = selection(ctx, id).map_or(0, |range| range.start).min(text.chars().count());
-        select(ctx, id, at..at);
+        let at = at.min(editing.buf().len());
+        show_selection(ctx, id, at..at);
         self.current = None;
-        true
     }
 
-    /// [`Self::current`] while it is still valid: the cursor is at its end (not moved by the
-    /// user) and the text there still matches.
-    pub(crate) fn current_match(&self, ctx: &egui::Context, id: egui::Id, text: &str) -> Option<Range<usize>> {
-        self.current_in(ctx, id, &self.matcher()?.find_all(text))
-    }
-
-    /// [`Self::current_match`] among `matches`, the query's in the text (found once a frame: a long
-    /// text takes a while).
+    /// [`Self::current`] while it is still valid: the cursor is at its end (not moved by the user) and
+    /// it is one of `matches`, the query's in the text.
     pub(crate) fn current_in(
         &self,
         ctx: &egui::Context,
@@ -252,36 +247,23 @@ impl FindBar {
     ) -> Option<Range<usize>> {
         let current = self.current.clone()?;
         let cursor = selection(ctx, id)?;
-        (cursor.end == current.end && matches.contains(&current)).then_some(current)
+        let is_match = || {
+            let at = matches.partition_point(|found| found.start < current.start);
+            matches.get(at) == Some(&current)
+        };
+        (cursor.end == current.end && is_match()).then_some(current)
     }
 }
 
-/// The selection of the editor `id` as a sorted char range.
-pub(crate) fn selection(ctx: &egui::Context, id: egui::Id) -> Option<Range<usize>> {
-    let range = egui::TextEdit::load_state(ctx, id)?.cursor.char_range()?;
-    let (a, b) = (range.primary.index.0, range.secondary.index.0);
-    Some(a.min(b)..a.max(b))
-}
-
-/// Selects `range` in the editor and scrolls it into view, **without** taking the focus
-/// (the user keeps typing in the find field).
-pub(crate) fn select(ctx: &egui::Context, id: egui::Id, range: Range<usize>) {
-    use egui::text::{CCursor, CCursorRange};
-    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(range.start), CCursor::new(range.end))));
-    state.store(ctx, id);
-    ctx.data_mut(|data| data.insert_temp(crate::scroll_request_id(id), true));
-}
-
-/// The word (`[A-Za-z0-9_]+`, Unicode letters too) at or right before `at`.
-fn word_at(chars: &[char], at: usize) -> Option<String> {
-    let at = if chars.get(at).is_some_and(|&c| is_word(c)) { at } else { at.checked_sub(1)? };
-    if !is_word(*chars.get(at)?) {
-        return None;
-    }
-    let start = chars[..at].iter().rposition(|&c| !is_word(c)).map_or(0, |i| i + 1);
-    let end = chars[at..].iter().position(|&c| !is_word(c)).map_or(chars.len(), |i| at + i);
-    Some(chars[start..end].iter().collect())
+/// The word (`[A-Za-z0-9_]+`, Unicode letters too) at or right before the char `at`.
+fn word_at(buf: Buffer<'_>, at: usize) -> Option<&str> {
+    let line = buf.line(buf.line_of(at));
+    let column = buf.pos(at).column;
+    let byte = line.char_indices().nth(column).map_or(line.len(), |(byte, _)| byte);
+    let (before, after) = line.split_at(byte);
+    let start = before.trim_end_matches(is_word).len();
+    let end = line.len().saturating_sub(after.trim_start_matches(is_word).len());
+    line.get(start..end).filter(|word| !word.is_empty())
 }
 
 #[cfg(test)]
@@ -292,52 +274,53 @@ mod tests {
     fn jump_both_ways() {
         let ctx = egui::Context::default();
         let id = egui::Id::unique("editor");
-        let text = "ab x ab x ab";
+        let editing = Editing::of("ab x ab x ab");
         let mut bar = FindBar { query: "ab".to_string(), ..Default::default() };
-        // What an unfocused egui `TextEdit` does every frame: the selection shrinks to its end.
-        let collapse = || {
-            let end = selection(&ctx, id).unwrap().end;
-            select(&ctx, id, end..end);
-        };
 
         bar.select(&ctx, id, 5..7); // 2nd match
-        collapse();
-        bar.jump(&ctx, id, text, true);
+        bar.jump(&ctx, id, editing.buf(), true);
         assert_eq!(bar.current, Some(10..12));
-        collapse();
-        bar.jump(&ctx, id, text, false);
+        bar.jump(&ctx, id, editing.buf(), false);
         assert_eq!(bar.current, Some(5..7));
-        collapse();
-        bar.jump(&ctx, id, text, false);
+        bar.jump(&ctx, id, editing.buf(), false);
         assert_eq!(bar.current, Some(0..2));
+
+        show_selection(&ctx, id, 9..9);
+        bar.jump(&ctx, id, editing.buf(), false);
+        assert_eq!(bar.current, Some(5..7), "from the cursor once it was moved");
     }
 
     /// `Replace`: the first press selects a match, then each replaces it and selects the next;
-    /// `All` replaces the rest.
+    /// `All` replaces the rest. Each is an undo step.
     #[test]
     fn replace_one_then_all() {
         let ctx = egui::Context::default();
         let id = egui::Id::unique("editor");
-        let mut text = "ab x ab x ab".to_owned();
+        let mut editing = Editing::of("ab x ab x ab");
         let mut bar = FindBar { query: "ab".to_owned(), replacement: "c".to_owned(), ..Default::default() };
-        select(&ctx, id, 0..0);
+        show_selection(&ctx, id, 0..0);
 
-        assert!(!bar.replace_current(&ctx, id, &mut text), "selects first");
+        bar.replace_current(&ctx, id, &mut editing);
+        assert!(!editing.is_changed(), "selects first");
         assert_eq!(bar.current, Some(5..7));
-        assert!(bar.replace_current(&ctx, id, &mut text));
-        assert_eq!(text, "ab x c x ab");
+        bar.replace_current(&ctx, id, &mut editing);
+        assert_eq!(editing.buf().text, "ab x c x ab");
         assert_eq!(bar.current, Some(9..11), "the next one, after what was put in");
 
-        assert!(bar.replace_all(&ctx, id, &mut text));
-        assert_eq!(text, "c x c x c");
-        assert!(!bar.replace_all(&ctx, id, &mut text), "none left");
+        bar.replace_all(&ctx, id, &mut editing);
+        assert_eq!(editing.buf().text, "c x c x c");
+        editing.undo();
+        assert_eq!(editing.buf().text, "ab x c x ab");
+        editing.undo();
+        assert_eq!(editing.buf().text, "ab x ab x ab");
     }
 
     #[test]
     fn word_under_cursor() {
-        let chars: Vec<char> = "0.5 animmotion 1".chars().collect();
-        assert_eq!(word_at(&chars, 6).as_deref(), Some("animmotion"));
-        assert_eq!(word_at(&chars, 14).as_deref(), Some("animmotion")); // right after the word
-        assert_eq!(word_at(&chars, 3), Some("5".to_string()));
+        let editing = Editing::of("0.5 animmotion 1");
+        assert_eq!(word_at(editing.buf(), 6), Some("animmotion"));
+        assert_eq!(word_at(editing.buf(), 14), Some("animmotion")); // right after the word
+        assert_eq!(word_at(editing.buf(), 3), Some("5"));
+        assert_eq!(word_at(editing.buf(), 1), Some("0"));
     }
 }

@@ -1,6 +1,6 @@
 //! Key binding styles ("keymaps").
 //!
-//! A keymap may take keyboard input **before** the `TextEdit` sees it (e.g., Vim's Normal mode)
+//! A keymap may take keyboard input **before** the text area does (e.g., Vim's Normal mode)
 //! and edit the text itself. [`Keymap::Normal`] is plain egui editing plus VS Code's line commands
 //! (see [`normal`]); its find bar lives in `crate::popups::find`.
 //!
@@ -22,7 +22,11 @@ pub(crate) mod vim;
 pub(crate) use self::vim::which_key::Prefix;
 pub use self::vim::{VimOptions, which_key::own_g_keys as vim_own_g_keys};
 pub use crate::popups::which_key::DELAY_SECONDS as WHICH_KEY_DELAY_SECONDS;
-use crate::{EditorCommand, search::Matcher};
+use crate::{
+    EditorCommand,
+    document::{Buffer, Editing},
+    search::Matcher,
+};
 
 /// Key binding style of the editor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -71,8 +75,6 @@ impl Keymap {
 /// What a keymap did this frame.
 #[derive(Debug, Default)]
 pub(crate) struct KeymapOutput {
-    /// The text was modified.
-    pub(crate) changed: bool,
     /// A request for the host (e.g., Vim `:w` -> save).
     pub(crate) command: Option<EditorCommand>,
     /// Format the document, before the host gets `command` (Vim `<Space>f`, `<Space>w`).
@@ -176,7 +178,7 @@ impl KeymapState {
         &mut self.vim.options
     }
 
-    /// Runs the keymap. Call **before** showing the `TextEdit` with id `id`.
+    /// Runs the keymap. Call **before** showing the text area with id `id`.
     ///
     /// `view`: the lines visible last frame.
     pub(crate) fn handle(
@@ -184,14 +186,14 @@ impl KeymapState {
         keymap: Keymap,
         ui: &egui::Ui,
         id: egui::Id,
-        text: &mut String,
+        editing: &mut Editing<'_>,
         (view, requests): (View, Option<&[crate::EditorRequest]>),
     ) -> KeymapOutput {
         match keymap {
-            Keymap::Normal => normal::handle(ui, id, text, (self.comment, requests)),
-            Keymap::Vim => match normal::comment_key(ui, id, text, (self.comment, requests)) {
+            Keymap::Normal => normal::handle(ui, id, editing, (self.comment, requests)),
+            Keymap::Vim => match normal::comment_key(ui, id, editing, (self.comment, requests)) {
                 Some(output) => output,
-                None => self.vim.handle(ui, id, text, (view, requests.is_some())),
+                None => self.vim.handle(ui, id, editing, (view, requests.is_some())),
             },
         }
     }
@@ -231,10 +233,10 @@ impl KeymapState {
     }
 
     /// Char index to draw a block cursor at, if the keymap wants one.
-    pub(crate) fn block_cursor(&self, keymap: Keymap, current: Option<usize>, text: &str) -> Option<usize> {
+    pub(crate) fn block_cursor(&self, keymap: Keymap, current: Option<usize>, buf: Buffer<'_>) -> Option<usize> {
         match keymap {
             Keymap::Normal => None,
-            Keymap::Vim => self.vim.block_cursor(current, text),
+            Keymap::Vim => self.vim.block_cursor(current, buf),
         }
     }
 
@@ -246,11 +248,16 @@ impl KeymapState {
         }
     }
 
-    /// Char ranges of a block selection to draw, one per line (Vim `Ctrl+V`).
-    pub(crate) fn block_selection(&self, keymap: Keymap, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+    /// Char ranges of a block selection to draw on `lines`, one per line (Vim `Ctrl+V`).
+    pub(crate) fn block_selection(
+        &self,
+        keymap: Keymap,
+        buf: Buffer<'_>,
+        lines: std::ops::Range<usize>,
+    ) -> Option<Vec<std::ops::Range<usize>>> {
         match keymap {
             Keymap::Normal => None,
-            Keymap::Vim => self.vim.block_ranges(text),
+            Keymap::Vim => self.vim.block_ranges(buf, lines),
         }
     }
 

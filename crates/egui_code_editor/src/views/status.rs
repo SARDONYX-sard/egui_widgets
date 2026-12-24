@@ -8,7 +8,7 @@
 
 use egui_widgets::glass::{Button, ComboBox};
 
-use crate::{CodeEditorState, Keymap, keymap::StatusLine, text_pos::LinePos};
+use crate::{CodeEditorState, Keymap, document::Buffer, editor::cursor::Selection, keymap::StatusLine};
 
 /// The height of the status bar's items.
 const ITEM_HEIGHT: f32 = 20.0;
@@ -16,12 +16,12 @@ const ITEM_HEIGHT: f32 = 20.0;
 /// How wide a tab counts for `Col`, like the tabs drawn in the editor.
 const TAB_WIDTH: usize = 4;
 
-/// Draws the status bar of an editor showing `text`: [`StatusBar`] without the host's items.
+/// Draws the status bar of the editor of `state`: [`StatusBar`] without the host's items.
 ///
 /// The badge color follows the mode (see [`crate::StatusMode::color`]). Returns the response of the
 /// problem counts: a click on them shows or hides the host's Problems panel (see [`crate::views::problems`]).
-pub fn status_line(ui: &mut egui::Ui, state: &CodeEditorState, keymap: Keymap, text: &str) -> egui::Response {
-    StatusBar::new(state, keymap, text).show(ui).problems
+pub fn status_line(ui: &mut egui::Ui, state: &CodeEditorState, keymap: Keymap) -> egui::Response {
+    StatusBar::new(state, keymap).show(ui).problems
 }
 
 /// The status bar, with what the host lets be changed from it, as VS Code's status bar items:
@@ -30,12 +30,11 @@ pub fn status_line(ui: &mut egui::Ui, state: &CodeEditorState, keymap: Keymap, t
 /// [ NORMAL ]  ✖ 1 ⚠ 2              Ln 12, Col 5   Tab: 4   UTF-8   LF   Vim ▾   ⚙
 ///                                                                      ^ keymap  ^ language features
 /// ```
-/// e.g. `StatusBar::new(&state, keymap, &text).keymap_select(&mut keymap).options(&mut open, "Language features").show(ui)`
+/// e.g. `StatusBar::new(&state, keymap).keymap_select(&mut keymap).options(&mut open, "Language features").show(ui)`
 #[must_use = "Call `show` to draw it"]
 pub struct StatusBar<'a> {
     state: &'a CodeEditorState,
     keymap: Keymap,
-    text: &'a str,
     keymap_select: Option<&'a mut Keymap>,
     options: Option<(&'a mut bool, &'a str)>,
 }
@@ -60,8 +59,8 @@ impl std::fmt::Debug for StatusBar<'_> {
 
 impl<'a> StatusBar<'a> {
     #[inline]
-    pub const fn new(state: &'a CodeEditorState, keymap: Keymap, text: &'a str) -> Self {
-        Self { state, keymap, text, keymap_select: None, options: None }
+    pub const fn new(state: &'a CodeEditorState, keymap: Keymap) -> Self {
+        Self { state, keymap, keymap_select: None, options: None }
     }
 
     /// `Vim ▾`: a click lists the keymaps to choose from.
@@ -79,10 +78,10 @@ impl<'a> StatusBar<'a> {
     }
 
     pub fn show(self, ui: &mut egui::Ui) -> StatusBarOutput {
-        let Self { state, keymap, text, keymap_select, options } = self;
+        let Self { state, keymap, keymap_select, options } = self;
         let mut keymap_changed = false;
         let mut gear = None;
-        let problems = draw(ui, state, keymap, text, |ui| {
+        let problems = draw(ui, state, keymap, |ui| {
             if let Some((open, hover)) = options {
                 let button = ui.add(Button::selectable(*open, "⚙").small()).on_hover_text(hover);
                 if button.clicked() {
@@ -107,7 +106,6 @@ fn draw(
     ui: &mut egui::Ui,
     state: &CodeEditorState,
     keymap: Keymap,
-    text: &str,
     items: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     ui.horizontal(|ui| {
@@ -125,11 +123,11 @@ fn draw(
             ui.spacing_mut().item_spacing.x = 16.0;
             // The host's items at the far right, where they are always seen.
             items(ui);
-            ui.weak(line_ending(text));
+            ui.weak(if state.document.has_crlf() { "CRLF" } else { "LF" });
             ui.weak("UTF-8");
             ui.weak(state.indent.to_string());
-            if let Some((cursor, selected)) = state.status_cursor {
-                ui.weak(cursor_text(text, cursor, selected));
+            if let Some(cursor) = state.status_cursor {
+                ui.weak(cursor.to_string());
             }
         });
 
@@ -138,26 +136,44 @@ fn draw(
     .inner
 }
 
-/// What the lines of `text` end with: `CRLF` if any line does, else `LF`.
-fn line_ending(text: &str) -> &'static str {
-    if text.contains("\r\n") { "CRLF" } else { "LF" }
+/// What the status bar tells of the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StatusCursor {
+    /// 1-based, both.
+    line: usize,
+    column: usize,
+    /// How many chars are selected.
+    selected: usize,
 }
 
-/// `Ln 12, Col 5`, with `(3 selected)` if chars are selected. Both are 1-based.
-fn cursor_text(text: &str, cursor: LinePos, selected: usize) -> String {
-    let line = text.split('\n').nth(cursor.line).unwrap_or_default();
-    let column = visual_column(line, cursor.column) + 1;
-    let position = format!("Ln {}, Col {column}", cursor.line + 1);
-    if selected == 0 { position } else { format!("{position} ({selected} selected)") }
+impl StatusCursor {
+    pub(crate) fn of(buf: Buffer<'_>, selection: Selection) -> Self {
+        let pos = buf.pos(selection.head);
+        Self {
+            line: pos.line.saturating_add(1),
+            column: visual_column(buf.line(pos.line), pos.column).saturating_add(1),
+            selected: selection.range().len(),
+        }
+    }
+}
+
+impl std::fmt::Display for StatusCursor {
+    /// `Ln 12, Col 5`, with `(3 selected)` if chars are selected.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { line, column, selected } = self;
+        write!(f, "Ln {line}, Col {column}")?;
+        if *selected > 0 { write!(f, " ({selected} selected)") } else { Ok(()) }
+    }
 }
 
 /// The on-screen column of char `column`: a tab reaches the next tab stop, as VS Code counts it.
 ///
 /// e.g., `\t\tab`, char 3 -> 9
-pub(crate) fn visual_column(line: &str, column: usize) -> usize {
-    line.chars()
-        .take(column)
-        .fold(0, |visual, c| if c == '\t' { (visual / TAB_WIDTH + 1) * TAB_WIDTH } else { visual + 1 })
+fn visual_column(line: &str, column: usize) -> usize {
+    line.chars().take(column).fold(0, |visual: usize, c| {
+        let next = visual.saturating_add(1);
+        if c == '\t' { next.next_multiple_of(TAB_WIDTH) } else { next }
+    })
 }
 
 #[cfg(test)]
@@ -174,15 +190,10 @@ mod tests {
 
     #[test]
     fn tells_the_cursor_and_selection() {
-        let text = "first\n\tsecond";
-        assert_eq!(cursor_text(text, LinePos { line: 1, column: 2 }, 0), "Ln 2, Col 6");
-        assert_eq!(cursor_text(text, LinePos { line: 0, column: 0 }, 3), "Ln 1, Col 1 (3 selected)");
-    }
-
-    #[test]
-    fn tells_the_line_ending() {
-        assert_eq!(line_ending("a\nb"), "LF");
-        assert_eq!(line_ending("a\r\nb"), "CRLF");
-        assert_eq!(line_ending("a"), "LF");
+        let document = crate::document::Document::of("first\n\tsecond");
+        let told =
+            |anchor, head| StatusCursor::of(document.buffer("first\n\tsecond"), Selection { anchor, head }).to_string();
+        assert_eq!(told(8, 8), "Ln 2, Col 6");
+        assert_eq!(told(3, 0), "Ln 1, Col 1 (3 selected)");
     }
 }

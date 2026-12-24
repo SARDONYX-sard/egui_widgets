@@ -11,13 +11,14 @@
 //!     cursor leaves the line / no candidates -> close
 //! ```
 //!
-//! Keys are consumed **before** the `TextEdit` runs, otherwise Enter would insert a newline.
+//! Keys are consumed **before** the text area runs, otherwise Enter would insert a newline.
 
 mod ui;
 
 use crate::{
+    document::Buffer,
     language::{CompletionList, Language},
-    text_pos::{LinePos, char_to_byte},
+    text_pos::LinePos,
 };
 
 #[derive(Debug, Default)]
@@ -34,7 +35,9 @@ pub(crate) struct CompletionPopup {
 
 /// Result of accepting a candidate.
 pub(crate) struct Accepted {
-    pub(crate) text: String,
+    /// Char range that becomes [`Self::insert`].
+    pub(crate) replace: std::ops::Range<usize>,
+    pub(crate) insert: std::borrow::Cow<'static, str>,
     /// Char range to select afterwards (a placeholder, or an empty range after the insertion).
     pub(crate) select: std::ops::Range<usize>,
 }
@@ -49,7 +52,7 @@ impl CompletionPopup {
     }
 
     /// Consumes the navigation keys while open. Returns `true` when the user accepted.
-    /// Call before showing the `TextEdit`.
+    /// Call before showing the text area.
     pub(crate) fn handle_keys(&mut self, ui: &egui::Ui) -> bool {
         let Some(len) = self.list.as_ref().map(|list| list.items.len()) else { return false };
         let consume = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
@@ -59,23 +62,22 @@ impl CompletionPopup {
             return false;
         }
         if consume(egui::Key::ArrowDown) {
-            self.selected = (self.selected + 1) % len;
+            self.selected = if self.selected.saturating_add(1) < len { self.selected.saturating_add(1) } else { 0 };
         }
         if consume(egui::Key::ArrowUp) {
-            self.selected = (self.selected + len - 1) % len;
+            self.selected = self.selected.checked_sub(1).unwrap_or_else(|| len.saturating_sub(1));
         }
         consume(egui::Key::Enter) || consume(egui::Key::Tab)
     }
 
     /// Recomputes candidates at `cursor`. Opens/closes the popup accordingly.
-    pub(crate) fn refresh(&mut self, language: &dyn Language, text: &str, cursor: LinePos) {
-        let line = text.split('\n').nth(cursor.line).unwrap_or_default();
-        let list = language.complete(line, cursor.column);
+    pub(crate) fn refresh(&mut self, language: &dyn Language, buf: Buffer<'_>, cursor: LinePos) {
+        let list = language.complete(buf.line(cursor.line), cursor.column);
 
         if list.items.is_empty() {
             self.close();
         } else {
-            self.selected = self.selected.min(list.items.len() - 1);
+            self.selected = self.selected.min(list.items.len().saturating_sub(1));
             self.line = cursor.line;
             self.list = Some(list);
         }
@@ -84,7 +86,7 @@ impl CompletionPopup {
     /// Decides whether the edit made this frame should (re)open the popup.
     ///
     /// e.g., typing `.` after `PIE` opens it; typing while it is open refreshes (filters) it.
-    pub(crate) fn on_text_changed(&mut self, ui: &egui::Ui, language: &dyn Language, text: &str, cursor: LinePos) {
+    pub(crate) fn on_text_changed(&mut self, ui: &egui::Ui, language: &dyn Language, buf: Buffer<'_>, cursor: LinePos) {
         let triggers = language.completion_triggers();
         let typed_trigger = ui.input(|i| {
             i.events.iter().any(|event| match event {
@@ -96,7 +98,7 @@ impl CompletionPopup {
         });
 
         if typed_trigger || self.is_open() {
-            self.refresh(language, text, cursor);
+            self.refresh(language, buf, cursor);
         }
     }
 
@@ -107,23 +109,19 @@ impl CompletionPopup {
         }
     }
 
-    /// Applies the selected candidate to `text`.
-    pub(crate) fn accept(&mut self, text: &str) -> Option<Accepted> {
-        let list = self.list.take()?;
-        let item = list.items.get(self.selected)?;
+    /// Closes the popup and tells what the selected candidate puts in.
+    pub(crate) fn accept(&mut self, buf: Buffer<'_>) -> Option<Accepted> {
+        let mut list = self.list.take()?;
+        let line = self.line;
+        let item = (self.selected < list.items.len()).then(|| list.items.swap_remove(self.selected))?;
 
-        // Document char index of the replaced range.
-        let line_start = LinePos { line: self.line, column: 0 }.to_char_index(text);
-        let start = line_start + list.replace.start;
-        let end = line_start + list.replace.end;
-
-        let mut new_text = String::with_capacity(text.len() + item.insert.len());
-        new_text.push_str(&text[..char_to_byte(text, start)]);
-        new_text.push_str(&item.insert);
-        new_text.push_str(&text[char_to_byte(text, end)..]);
-
-        let after = start + item.insert.chars().count();
-        let select = item.select.as_ref().map_or(after..after, |r| start + r.start..start + r.end);
-        Some(Accepted { text: new_text, select })
+        let char_of = |column| buf.char_of(LinePos { line, column });
+        let replace = char_of(list.replace.start)..char_of(list.replace.end);
+        let within = |at: usize| replace.start.saturating_add(at);
+        let select = match &item.select {
+            Some(select) => within(select.start)..within(select.end),
+            None => within(item.insert.chars().count())..within(item.insert.chars().count()),
+        };
+        Some(Accepted { replace, insert: item.insert, select })
     }
 }
