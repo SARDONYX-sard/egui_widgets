@@ -6,6 +6,7 @@ apps can use them.
 | Crate              | What it is                                                                 |
 | ------------------ | -------------------------------------------------------------------------- |
 | `egui_code_editor` | A language-agnostic code editor: highlighting, diagnostics, hover, completion, Vim keymap (`vim` feature) |
+| `egui_dock_area`   | Groups of tabs to split, merge and drag out in a window, as VS Code's editor groups |
 | `egui_glass`       | Glass surfaces, animated controls, window chrome and palettes              |
 | `egui_widgets`     | Glass forms, menus, editor controls, Markdown and notifications   |
 | `egui_tree`        | Keyboard-driven trees and lists, as VS Code's explorer                     |
@@ -17,6 +18,7 @@ egui_code_editor = { git = "https://github.com/SARDONYX-sard/egui_widgets", rev 
 
 ```sh
 cargo run -p egui_code_editor --example vscode --features vim
+cargo run -p egui_dock_area --example editors
 cargo run -p egui_tree --example tree
 ```
 

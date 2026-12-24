@@ -1,0 +1,28 @@
+[package]
+name        = "egui_dock_area"
+version.workspace      = true
+description = "Tabs to drag and dock for egui, as VS Code's editor groups: split, merged, or out in a window of their own"
+
+authors.workspace      = true
+categories             = ["gui"]
+edition.workspace      = true
+keywords               = ["egui", "dock", "tabs"]
+license                = "MIT"
+readme                 = "../../README.md"
+repository.workspace   = true
+rust-version.workspace = true
+
+# NOTE: `egui` only. What a tab is and what it shows are the host's (`TabGroupsHost`, `GroupViewer`).
+[dependencies]
+egui = { workspace = true }
+
+[dev-dependencies]
+# `cargo run -p egui_dock_area --example editors`: the same features as the app, to share its build.
+eframe = { workspace = true, features = ["accesskit", "clipboard", "default_fonts", "glow", "links"] }
+# The editors in the example's groups.
+egui_code_editor = { path = "../egui_code_editor" }
+# The tab of an editor, dragged as the hosts draw it.
+egui_widgets = { workspace = true }
+
+[lints]
+workspace = true
