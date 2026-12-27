@@ -207,7 +207,12 @@ fn show(ctx: &egui::Context, id: egui::Id, open: &mut Open, max_height: f32) -> 
                     (ui.visuals().dark_mode && !ui.is_sizing_pass()).then(|| ui.painter().add(egui::Shape::Noop));
                 // Has the keyboard while no link does, so that it leaves the editor.
                 let popup = ui.allocate_response(egui::Vec2::ZERO, egui::Sense::focusable_noninteractive());
-                let mut area = egui::ScrollArea::vertical().id_salt("hover_scroll").max_height(max_height);
+                // The room there is, is what the last frame took: a text that is a little taller than that
+                // must get more of it, not a scroll bar. So the least height to scroll at is the most.
+                let mut area = egui::ScrollArea::vertical()
+                    .id_salt("hover_scroll")
+                    .max_height(max_height)
+                    .min_scrolled_height(max_height);
                 if let Some(offset) = open.scroll_to.take() {
                     area = area.vertical_scroll_offset(offset);
                 }
@@ -312,19 +317,22 @@ mod tests {
 
     /// Draws `docs` in the popup for some frames, as a new popup. Returns its last rect.
     fn popup_rect(ctx: &egui::Context, docs: &str) -> Rect {
+        shown(ctx, docs).rect.unwrap()
+    }
+
+    /// The popup of [`popup_rect`].
+    fn shown(ctx: &egui::Context, docs: &str) -> Open {
         let content = Content { problems: Vec::new(), docs: Some(docs.to_owned()) };
         let mut open = Open::new(0, Rect::from_min_size(Pos2::new(10.0, 10.0), egui::Vec2::ZERO), content, false);
-        let mut rect = Rect::NOTHING;
         for _ in 0..4 {
             let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(1200.0, 900.0));
             let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
             let mut output = ctx.run_ui(input, |ui| {
-                rect = show(ui.ctx(), egui::Id::NULL.with("editor"), &mut open, 320.0);
-                open.rect = Some(rect);
+                open.rect = Some(show(ui.ctx(), egui::Id::NULL.with("editor"), &mut open, 320.0));
             });
             output.textures_delta.clear();
         }
-        rect
+        open
     }
 
     #[test]
@@ -340,6 +348,23 @@ mod tests {
 
         let long_after_short = popup_rect(&ctx, &long).height();
         assert!((long_after_short - first_long).abs() < 1.0, "{long_after_short} is not {first_long}");
+    }
+
+    /// All of a short text is shown: there is room for it.
+    #[test]
+    fn a_text_below_the_limit_does_not_scroll() {
+        let docs =
+            "variableInfos[4] of 101\n\n[hkbVariableInfo](class:hkbVariableInfo)\n\n`signature` `0x9e746ba2`\n\n";
+        // The spacing and the scale of a screen give sizes that are no whole numbers.
+        for (zoom, spacing) in [(1.0, 3.0), (1.1, 4.7), (1.25, 3.3), (1.5, 6.1)] {
+            let ctx = egui::Context::default();
+            ctx.set_zoom_factor(zoom);
+            ctx.all_styles_mut(|style| style.spacing.item_spacing.y = spacing);
+            for docs in ["a", docs, &"a line\n\n".repeat(6), docs] {
+                let open = shown(&ctx, docs);
+                assert!(!open.can_scroll, "zoom {zoom}, spacing {spacing}: {docs}");
+            }
+        }
     }
 
     #[test]
