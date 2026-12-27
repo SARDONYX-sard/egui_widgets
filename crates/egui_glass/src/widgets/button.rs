@@ -26,6 +26,7 @@ pub struct Button {
     full_width: bool,
     truncate: bool,
     glyph: Option<super::icon::Icon>,
+    glyph_color: Option<Color32>,
     selectable: bool,
     selected: bool,
     /// Drawn before the text (alone when the text is empty), with its size in points.
@@ -47,6 +48,7 @@ impl Button {
             full_width: false,
             truncate: false,
             glyph: None,
+            glyph_color: None,
             selectable: false,
             selected: false,
             image: None,
@@ -61,6 +63,13 @@ impl Button {
 
     pub const fn glyph(mut self, icon: super::icon::Icon) -> Self {
         self.glyph = Some(icon);
+        self
+    }
+
+    /// The color of the [`Self::glyph`] alone, e.g. green or red for a state. Default: as the text.
+    #[inline]
+    pub const fn glyph_color(mut self, color: Color32) -> Self {
+        self.glyph_color = Some(color);
         self
     }
 
@@ -232,7 +241,7 @@ impl Widget for Button {
         }
         if let Some(icon) = self.glyph {
             let at = egui::Rect::from_min_size(egui::pos2(left, rect.center().y - image_size.y / 2.0), image_size);
-            super::icon::paint_icon(painter, at, icon, dim(text_color));
+            super::icon::paint_icon(painter, at, icon, dim(self.glyph_color.unwrap_or(text_color)));
         } else if let Some((image, _)) = self.image {
             let at = egui::Rect::from_min_size(egui::pos2(left, rect.center().y - image_size.y / 2.0), image_size);
             let tint = if enabled { Color32::WHITE } else { Color32::from_white_alpha(100) };
@@ -247,6 +256,22 @@ impl Widget for Button {
 #[cfg(test)]
 mod layout_tests {
     use super::*;
+
+    #[test]
+    fn the_glyph_color_is_of_the_glyph_alone() {
+        let color = Color32::from_rgb(1, 2, 3);
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            ui.add(Button::new("Result").glyph(crate::widgets::icon::Icon::Check).glyph_color(color));
+        });
+        output.textures_delta.clear();
+
+        let color = format!("{color:?}");
+        let (texts, others): (Vec<_>, Vec<_>) =
+            output.shapes.iter().map(|clipped| &clipped.shape).partition(|shape| matches!(shape, egui::Shape::Text(_)));
+        assert!(others.iter().any(|shape| format!("{shape:?}").contains(&color)), "{others:?}");
+        assert!(!texts.is_empty() && texts.iter().all(|shape| !format!("{shape:?}").contains(&color)));
+    }
 
     #[test]
     fn measured_actions_fit_their_full_label_and_use_the_requested_height() {
