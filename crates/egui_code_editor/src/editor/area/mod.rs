@@ -24,6 +24,7 @@ use std::ops::Range;
 
 use super::{
     cursor::Selection,
+    gutter::{Gutter, GutterPlace},
     layout::{LineCache, LineSource, Lines},
     placed::{Font, Placed, Stack},
 };
@@ -70,8 +71,8 @@ pub(crate) struct Look<'a> {
     pub(crate) dim_selection: bool,
     /// e.g., Vim Normal mode draws a block cursor instead.
     pub(crate) hide_text_cursor: bool,
-    /// Room to leave for the line numbers.
-    pub(crate) gutter: Option<f32>,
+    /// Room to leave left of the text.
+    pub(crate) gutter: Gutter,
     /// See [`crate::CodeEditor::background`].
     pub(crate) background: egui::Color32,
 }
@@ -89,7 +90,7 @@ pub(crate) struct Typing {
 pub(crate) struct AreaOutput {
     pub(crate) response: egui::Response,
     pub(crate) placed: Placed,
-    pub(crate) gutter_left: f32,
+    pub(crate) gutter: GutterPlace,
     /// The selection, while the area has the keyboard.
     pub(crate) selection: Option<Selection>,
     /// The keyboard, the clipboard or the input method changed the text.
@@ -110,6 +111,10 @@ pub(crate) fn show(
 
     let stack = Stack::new(font, editing.buf().line_count(), look.inline_diff);
     let (gutter_left, rect) = allocate(ui, editing, &stack, look);
+    // The text is neither drawn nor clicked under the line numbers.
+    let whole_clip = ui.clip_rect();
+    let gutter = look.gutter.place(gutter_left, whole_clip);
+    ui.set_clip_rect(gutter.text_clip);
     let response = sense(ui, id, rect);
 
     let origin = rect.min + ui.spacing().button_padding;
@@ -136,11 +141,12 @@ pub(crate) fn show(
 
     let typed = editing.buf().revision() != revision;
     let moved = typed || (before.is_some() && selection.is_some() && selection != before);
-    follow(ui, editing, (&placed, visible), state, (selection, moved));
+    follow(ui, editing, (&placed, visible), state, (selection, moved), look.gutter);
 
     paint::paint(ui, editing, (&response, &placed), look, (state, selection));
     report(ui, (&response, &placed), editing, state, selection);
-    AreaOutput { response, placed, gutter_left, selection, typed }
+    ui.set_clip_rect(whole_clip);
+    AreaOutput { response, placed, gutter, selection, typed }
 }
 
 /// Takes the room for the text and its gutter. Returns the gutter's left edge and the rect of the text
@@ -159,9 +165,7 @@ fn allocate(ui: &mut egui::Ui, editing: &Editing<'_>, stack: &Stack, look: Look<
     let allocated = ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         let gutter_left = ui.cursor().left();
-        if let Some(width) = look.gutter {
-            ui.add_space(width);
-        }
+        ui.add_space(look.gutter.width());
         let width = ui.available_width().max(text_width);
         (gutter_left, ui.allocate_space(egui::vec2(width, height)).1)
     });
@@ -191,6 +195,7 @@ fn follow(
     (placed, visible): (&Placed, egui::Rect),
     state: &mut AreaState,
     (selection, moved): (Option<Selection>, bool),
+    gutter: Gutter,
 ) {
     let Some(selection) = selection else { return };
     if state.selection.replace(selection) != Some(selection) {
@@ -210,7 +215,8 @@ fn follow(
     } else if wants_scroll {
         state.scrolled_at = Some(frame);
         let cursor = placed.char_rect(editing.buf(), selection.head).expand(1.5);
-        ui.scroll_to_rect_animation(cursor, None, super::decorations::instant());
+        let target = super::decorations::beside_numbers(cursor, gutter);
+        ui.scroll_to_rect_animation(target, None, super::decorations::instant());
     }
     if is_dragged {
         ui.request_repaint(); // the pointer may rest: the text goes on under it

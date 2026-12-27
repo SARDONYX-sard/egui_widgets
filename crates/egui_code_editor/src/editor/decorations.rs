@@ -1,18 +1,17 @@
-//! Step 4 of a frame: what is drawn beside and under the text, and scrolling.
+//! Step 4 of a frame: what is drawn on the text, and scrolling.
 
-use super::{cursor::scroll_request_id, overlays, placed::Placed, state::CodeEditorState};
+use super::{cursor::scroll_request_id, gutter::Gutter, overlays, placed::Placed, state::CodeEditorState};
 use crate::{Keymap, document::Buffer, keymap::Scroll};
 
-/// The line numbers, and the rectangle of Vim's Visual block.
-pub(crate) fn draw_line_decorations(
+/// The whitespace marks, and the rectangle of Vim's Visual block.
+pub(crate) fn draw_text_decorations(
     ui: &egui::Ui,
     (state, keymap): (&CodeEditorState, Keymap),
     (buf, placed): (Buffer<'_>, &Placed),
-    gutter: Option<std::ops::Range<f32>>,
-    cursor_line: Option<usize>,
+    whitespace: bool,
 ) {
-    if let Some(x_range) = gutter {
-        overlays::line_numbers(ui, placed, x_range, cursor_line);
+    if whitespace {
+        overlays::whitespace(ui, placed);
     }
     if let Some(ranges) = state.keymap.block_selection(keymap, buf, placed.visible()) {
         overlays::block_selection(ui, (buf, placed), &ranges);
@@ -48,14 +47,10 @@ pub(crate) fn scroll_to_cursor(
     }
 }
 
-/// What goes behind the text: the cursor line's tint and the whitespace marks.
-pub(crate) fn draw_text_background(ui: &egui::Ui, placed: &Placed, cursor_line: Option<usize>, whitespace: bool) {
-    if let Some(line) = cursor_line {
-        overlays::current_line(ui, placed, line);
-    }
-    if whitespace {
-        overlays::whitespace(ui, placed);
-    }
+/// What to scroll to for `cursor` to be in view: with room for the line numbers left of it, which would
+/// cover it at the view's left edge.
+pub(crate) fn beside_numbers(cursor: egui::Rect, gutter: Gutter) -> egui::Rect {
+    cursor.with_min_x(cursor.left() - gutter.numbers)
 }
 
 /// No scroll animation.

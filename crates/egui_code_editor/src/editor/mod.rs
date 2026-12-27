@@ -4,6 +4,7 @@ pub(crate) mod area;
 pub(crate) mod comment;
 pub(crate) mod cursor;
 mod decorations;
+mod gutter;
 pub(crate) mod hole;
 mod input;
 pub(crate) mod layout;
@@ -17,7 +18,8 @@ pub(crate) mod state;
 use self::{
     area::{AreaOutput, Look, Typing},
     cursor::{Selection, editor_id},
-    decorations::{draw_line_decorations, draw_text_background, scroll_to_cursor},
+    decorations::{beside_numbers, draw_text_decorations, scroll_to_cursor},
+    gutter::{Gutter, clipped},
     input::{apply_format, read_input},
     layout::{LineSource, Lines},
     menu::{context_menu, resolve_navigation, run_menu_action},
@@ -288,7 +290,7 @@ impl<'a> CodeEditor<'a> {
         self
     }
 
-    /// Show the line number gutter (default `true`).
+    /// Show the line number gutter (default `true`). It stays in view when the text is scrolled right.
     #[inline]
     pub const fn line_numbers(mut self, show: bool) -> Self {
         self.line_numbers = show;
@@ -382,13 +384,14 @@ impl<'a> CodeEditor<'a> {
 
         // Step 2: the text, with a gutter on its left (drawn below, once the lines have their places):
         // the notes first, then the line numbers.
-        let notes_width = overlays::annotations_width(ui, annotations);
-        let numbers_width = if line_numbers { overlays::gutter_width(ui, editing.buf().line_count()) } else { 0.0 };
-        let gutter = notes_width + numbers_width;
+        let gutter = Gutter {
+            notes: overlays::annotations_width(ui, annotations),
+            numbers: if line_numbers { overlays::gutter_width(ui, editing.buf().line_count()) } else { 0.0 },
+        };
         // What the editor draws from here on: the references' peek punches a hole in it.
         let first_shape = ui.ctx().graphics_mut(|graphics| graphics.entry(ui.layer_id()).next_idx().0);
         let search = state.search_highlight(keymap);
-        let AreaOutput { response, placed, gutter_left, selection, typed } = {
+        let AreaOutput { response, placed, gutter: gutter_place, selection, typed } = {
             let look = Look {
                 language,
                 diagnostics: frame.underlines,
@@ -398,13 +401,13 @@ impl<'a> CodeEditor<'a> {
                 dim_selection: keymap == Keymap::Vim,
                 // e.g., Vim Normal mode draws a block cursor: no blinking I-beam then.
                 hide_text_cursor: state.keymap.hides_text_cursor(keymap),
-                gutter: Some(gutter).filter(|width| *width > 0.0),
+                gutter,
                 background,
             };
             let typing = Typing { indent: state.indent, joins };
             area::show(ui, id, editing, (&mut state.area, &mut state.lines), (look, typing))
         };
-        let visible = response.rect.intersect(ui.clip_rect());
+        let visible = response.rect.intersect(gutter_place.text_clip);
 
         // The area reports the cursor only while it has the keyboard; a jump from outside (e.g., a
         // problems list, `set_cursor`) arrives one frame before that does, so read the state.
@@ -424,14 +427,20 @@ impl<'a> CodeEditor<'a> {
         run_quick_fix(ui.ctx(), id, state, editing, anchor, input.fix);
 
         // Step 4: the overlays.
-        let inline_revert = inline_diff
-            .and_then(|diff| overlays::inline_diff(ui, (editing.buf(), &placed), diff, (id, labels.revert_change)));
-        draw_text_background(ui, &placed, cursor_line, whitespace);
-        {
-            let numbers = (gutter > 0.0).then_some(gutter_left + notes_width..gutter_left + gutter);
-            draw_line_decorations(ui, (state, keymap), (editing.buf(), &placed), numbers, cursor_line);
+        let text_clip = gutter_place.text_clip;
+        let inline_revert = inline_diff.and_then(|diff| {
+            overlays::inline_diff(ui, (editing.buf(), &placed), diff, (id, labels.revert_change), text_clip)
+        });
+        if let Some(line) = cursor_line {
+            overlays::current_line(ui, &placed, line);
         }
-        overlays::annotations(ui, &placed, gutter_left..gutter_left + notes_width, annotations);
+        clipped(ui, text_clip, |ui| {
+            draw_text_decorations(ui, (state, keymap), (editing.buf(), &placed), whitespace);
+        });
+        if line_numbers {
+            overlays::line_numbers(ui, &placed, gutter_place.numbers, cursor_line);
+        }
+        overlays::annotations(ui, &placed, gutter_place.notes, annotations);
         if let Some(width) = minimap {
             let source =
                 LineSource { buf: editing.buf(), language, diagnostics: frame.underlines, search: search.as_ref() };
@@ -439,7 +448,7 @@ impl<'a> CodeEditor<'a> {
             minimap::show(ui, id, (&placed, &mut lines), (visible, width));
         }
         if let Some(cursor) = anchor {
-            scroll_to_cursor(ui, id, cursor, placed.row_height(), input.keys.scroll);
+            scroll_to_cursor(ui, id, beside_numbers(cursor, gutter), placed.row_height(), input.keys.scroll);
         }
         state.find.ui(ui, id, visible, (editing, &placed));
         let rename = state.rename.ui(ui, id, language, (editing.buf(), &placed));
@@ -448,10 +457,10 @@ impl<'a> CodeEditor<'a> {
         state.had_focus = response.has_focus();
         let head = selection.map(|selection| selection.head);
         if let Some(index) = state.keymap.block_cursor(keymap, head, editing.buf()) {
-            overlays::block_cursor(ui, (editing.buf(), &placed), index);
+            clipped(ui, text_clip, |ui| overlays::block_cursor(ui, (editing.buf(), &placed), index));
         }
         if features.inlay_hints {
-            overlays::inlay_hints(ui, (editing.buf(), &placed), language);
+            clipped(ui, text_clip, |ui| overlays::inlay_hints(ui, (editing.buf(), &placed), language));
         }
         // The references' peek last, as VS Code's: over all the editor draws (the minimap, the hints,
         // the cursor); its popups are above it, in layers of their own.

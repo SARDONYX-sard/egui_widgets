@@ -143,14 +143,19 @@ pub(crate) fn line_numbers(ui: &egui::Ui, placed: &Placed, x_range: std::ops::Ra
 
 /// The inline diff: a green tint on new lines, the old lines in red in their gaps, what differs
 /// darker, and `↶` at each place. Returns the place whose `↶` was clicked.
+///
+/// The tints go across the whole view, the text only in `text_clip`, and `↶` stays left of it.
 /// See [`crate::inline_diff`].
 pub(crate) fn inline_diff(
     ui: &egui::Ui,
     (buf, placed): (Buffer<'_>, &Placed),
     diff: &InlineDiff,
     (id, hover): (egui::Id, &str),
+    text_clip: Rect,
 ) -> Option<usize> {
     let (left, height) = (placed.origin.x, placed.row_height());
+    let button_right = left.max(text_clip.left() + ui.spacing().button_padding.x);
+    let text_painter = ui.painter().with_clip_rect(text_clip);
     let clip = ui.clip_rect().y_range();
     let mut clicked = None;
     for (index, hunk) in diff.hunks.iter().enumerate() {
@@ -173,17 +178,17 @@ pub(crate) fn inline_diff(
                 let char_of = |column| buf.char_of(LinePos { line, column });
                 placed.chars_rect(buf, &(char_of(change.new.start)..char_of(change.new.end)))
             });
-            draw_new_line(ui, placed.line_rect(line), changed);
+            draw_new_line(ui, &text_painter, placed.line_rect(line), changed);
         }
         let mut y = top;
         for (at, line) in hunk.old_lines.iter().enumerate() {
             let rect = Rect::from_x_y_ranges(ui.clip_rect().x_range(), y..=y + height);
             if rect.y_range().intersects(clip) {
-                draw_old_line(ui, (rect, left), (line, hunk.changes.get(at)), &placed.stack.font);
+                draw_old_line(ui, &text_painter, (rect, left), (line, hunk.changes.get(at)), &placed.stack.font);
             }
             y += height;
         }
-        let button = Rect::from_min_size(egui::pos2(left - height, top), egui::vec2(height, height));
+        let button = Rect::from_min_size(egui::pos2(button_right - height, top), egui::vec2(height, height));
         if revert_button(ui, button, id.with(("inline_diff_revert", index)), hover) {
             clicked = Some(index);
         }
@@ -192,26 +197,31 @@ pub(crate) fn inline_diff(
 }
 
 /// The tint of a new line at `rect`, stronger on what `changed` in it.
-fn draw_new_line(ui: &egui::Ui, rect: Rect, changed: Option<Rect>) {
+fn draw_new_line(ui: &egui::Ui, text_painter: &egui::Painter, rect: Rect, changed: Option<Rect>) {
     let green = Color32::from_rgb(46, 160, 67);
     let across = Rect::from_x_y_ranges(ui.clip_rect().x_range(), rect.y_range());
     ui.painter().rect_filled(across, 0.0, green.gamma_multiply(0.18));
     if let Some(changed) = changed {
-        ui.painter().rect_filled(changed, 0.0, green.gamma_multiply(0.3));
+        text_painter.rect_filled(changed, 0.0, green.gamma_multiply(0.3));
     }
 }
 
 /// An old line in the row `across`, its text from `left` on.
-fn draw_old_line(ui: &egui::Ui, (across, left): (Rect, f32), (line, change): (&str, Option<&CharChange>), font: &Font) {
+fn draw_old_line(
+    ui: &egui::Ui,
+    text_painter: &egui::Painter,
+    (across, left): (Rect, f32),
+    (line, change): (&str, Option<&CharChange>),
+    font: &Font,
+) {
     let red = Color32::from_rgb(248, 81, 73);
-    let painter = ui.painter();
-    painter.rect_filled(across, 0.0, red.gamma_multiply(0.18));
+    ui.painter().rect_filled(across, 0.0, red.gamma_multiply(0.18));
     if let Some(CharChange { old, .. }) = change {
         let xs = left + font.x_of(line, old.start)..=left + font.x_of(line, old.end);
-        painter.rect_filled(Rect::from_x_y_ranges(xs, across.y_range()), 0.0, red.gamma_multiply(0.3));
+        text_painter.rect_filled(Rect::from_x_y_ranges(xs, across.y_range()), 0.0, red.gamma_multiply(0.3));
     }
     let pos = egui::pos2(left, across.top());
-    painter.text(pos, egui::Align2::LEFT_TOP, line, font.id.clone(), ui.visuals().weak_text_color());
+    text_painter.text(pos, egui::Align2::LEFT_TOP, line, font.id.clone(), ui.visuals().weak_text_color());
 }
 
 /// `↶` in the gutter. Returns whether it was clicked.

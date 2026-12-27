@@ -75,7 +75,10 @@ pub(crate) fn show(
         // The slider's middle at the pointer, at once: the minimap scrolls too as the text does, so
         // the place is found for both, not through where the minimap is now.
         let top = origin.y + map.scrolled_for(pointer.y - rect.top());
-        let target = Rect::from_x_y_ranges(origin.x..=origin.x + 1.0, top..=top + 1.0);
+        // Up or down only: the left edge of the view stays where it is. (egui leaves the item spacing
+        // before what it aligns.)
+        let left = ui.clip_rect().left() + ui.spacing().item_spacing.x;
+        let target = Rect::from_x_y_ranges(left..=left + 1.0, top..=top + 1.0);
         ui.scroll_to_rect_animation(target, Some(egui::Align::Min), super::decorations::instant());
     }
 

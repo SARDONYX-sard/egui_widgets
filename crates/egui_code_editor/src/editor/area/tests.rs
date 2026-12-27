@@ -13,6 +13,7 @@ struct Frames {
     time: f64,
     read_only: bool,
     version: Option<u64>,
+    minimap: bool,
     output: egui::FullOutput,
 }
 
@@ -25,6 +26,7 @@ impl Frames {
             time: 0.0,
             read_only: false,
             version: None,
+            minimap: false,
             output: egui::FullOutput::default(),
         };
         frames.run(vec![]);
@@ -49,7 +51,8 @@ impl Frames {
         let mut changed = false;
         self.output = self.ctx.run_ui(raw, |ui| {
             egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-                let mut editor = CodeEditor::new("area", &mut self.text).read_only(self.read_only);
+                let mut editor =
+                    CodeEditor::new("area", &mut self.text).read_only(self.read_only).minimap(self.minimap);
                 if let Some(version) = self.version {
                     editor = editor.text_version(version);
                 }
@@ -309,4 +312,79 @@ fn a_text_that_grows_keeps_its_selection() {
     assert_eq!(frames.selection(), 0..3);
     frames.keys([Key::ArrowDown, Key::ArrowDown, Key::ArrowDown]);
     assert_eq!(frames.selection().end, 6);
+}
+
+impl Frames {
+    /// Until a scroll asked for shows: see [`super::follow`].
+    fn settle(&mut self) {
+        for _ in 0..4 {
+            self.run(vec![]);
+        }
+    }
+
+    /// The texts drawn: each with its left edge and the left edge of what it is cut off at.
+    fn texts(&self) -> Vec<(&str, f32, f32)> {
+        let shapes = self.output.shapes.iter();
+        shapes
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some((text.galley.text(), text.pos.x, clipped.clip_rect.left())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The left edge of the line number `number`, and that of the text's clip.
+    fn number_and_clip(&self, number: &str, line: &str) -> (f32, f32) {
+        let texts = self.texts();
+        let find = |wanted: &str| *texts.iter().find(|(text, ..)| *text == wanted).unwrap();
+        (find(number).1, find(line).2)
+    }
+}
+
+/// The numbers stay at the left of the view, and the text is not drawn under them; the cursor going back
+/// left is not hidden by them.
+#[test]
+fn the_line_numbers_stay_when_the_text_scrolls_right() {
+    let line = "x".repeat(300);
+    let mut frames = Frames::new(&line);
+    let (number, clip) = frames.number_and_clip("1", &line);
+    let text_left = frames.pos(0, 0).x;
+
+    frames.keys([Key::End]);
+    frames.settle();
+    assert!(frames.pos(0, 0).x < text_left - 100.0, "scrolled right");
+    let (scrolled_number, scrolled_clip) = frames.number_and_clip("1", &line);
+    assert!((0.0..=number).contains(&scrolled_number), "{scrolled_number}");
+    assert!(scrolled_clip > scrolled_number && scrolled_clip <= clip, "{scrolled_clip}");
+
+    for _ in 0..290 {
+        frames.key(Key::ArrowLeft, Modifiers::NONE);
+    }
+    frames.settle();
+    let cursor = frames.pos(0, 10).x;
+    assert!(cursor >= scrolled_clip, "{cursor} is under the numbers, up to {scrolled_clip}");
+}
+
+/// A click on the minimap scrolls up and down only.
+#[test]
+fn the_minimap_leaves_the_text_where_it_is_across() {
+    let text = format!("{}\n", "x".repeat(300)).repeat(1000);
+    let mut frames = Frames::new(&text);
+    frames.minimap = true;
+    for scrolls in [false, true] {
+        if scrolls {
+            frames.keys([Key::End]);
+        }
+        frames.settle();
+        let left = frames.pos(0, 0).x;
+        let first_line = frames.first_line();
+
+        let at = egui::pos2(550.0, if scrolls { 50.0 } else { 200.0 });
+        frames.press(at, true);
+        frames.press(at, false);
+        frames.settle();
+        assert_ne!(frames.first_line(), first_line, "it scrolled");
+        let after = frames.pos(0, 0).x;
+        assert!((after - left).abs() < 0.5, "{left} -> {after}");
+    }
 }
