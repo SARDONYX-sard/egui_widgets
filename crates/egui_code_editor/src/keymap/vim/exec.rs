@@ -119,6 +119,7 @@ impl VimState {
                     ObjectKind::Paragraph => {
                         return Some((buf.paragraph_object(cur, around), true));
                     }
+                    ObjectKind::Tag => super::tags::tag_object(buf, cur, count, around)?,
                     ObjectKind::Quote(q) => buf.quote_object(cur, q, around)?,
                     ObjectKind::Pair(open, close) => buf.pair_object(cur, open, close, around)?,
                 };
@@ -370,6 +371,19 @@ mod tests {
         assert_eq!(run("a, b, c", 0, "df,;").0, " b, c");
         assert_eq!(run("a, b, c", 0, "2f,").1, 4);
         assert_eq!(run("(a (b) c)", 0, "%").1, 8);
+    }
+
+    #[test]
+    fn what_is_between_two_tags_is_changed() {
+        let text = "<p n=\"a\">null</p>\n";
+        for cursor in [0, 10, 15] {
+            let (changed, at, mode) = run(text, cursor, "cit");
+            assert_eq!((changed.as_str(), at, mode), ("<p n=\"a\"></p>\n", 9, Mode::Insert), "from {cursor}");
+        }
+        assert_eq!(run("<p></p>", 1, "cit"), ("<p></p>".to_owned(), 3, Mode::Insert), "nothing in it yet");
+        assert_eq!(run("a<p>1</p>b", 4, "dat").0, "ab");
+        assert_eq!(run("<a><b>1</b></a>", 6, "d2it").0, "<a></a>");
+        assert_eq!(run("no tag", 1, "dit").0, "no tag");
     }
 
     #[test]

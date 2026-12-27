@@ -179,6 +179,7 @@ Used as `{operator}{motion}`, `{operator}{text object}` or doubled for whole lin
 | `i[` `i]`             | `[ ]` block                 |
 | `i{` `i}` `iB`        | `{ }` block                 |
 | `i<` `i>`             | `< >` block                 |
+| `it` `at`             | Between two XML tags        |
 
 ### Editing
 

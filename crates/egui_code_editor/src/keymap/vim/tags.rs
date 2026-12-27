@@ -1,4 +1,5 @@
-//! Vim's `%` between the start and the end tag of an element, as Vim's `matchit` plugin does.
+//! Vim's `%` between the start and the end tag of an element, as Vim's `matchit` plugin does, and the text
+//! objects `it` / `at`: what is in an element, and all of it.
 //!
 //! ```text
 //! <hkparam name="states" numelements="2">   <- `%` on this tag (or after the cursor on its line)
@@ -8,6 +9,8 @@
 //!
 //! A `<` that starts no tag (`a < b`) is not one: `%` looks further for a bracket. Comments
 //! (`<!--`), declarations (`<?xml`) and self-closed tags (`<a/>`) have no pair.
+
+use std::ops::Range;
 
 use super::buffer::Buffer;
 
@@ -85,6 +88,25 @@ pub(super) fn matching_tag(buf: Buffer<'_>, at: usize) -> Option<usize> {
         buf.text[after..].match_indices('<').map(|(byte, _)| after.saturating_add(byte)).find(|&byte| is_partner(byte))
     };
     found.map(|byte| buf.char_of_byte(byte))
+}
+
+/// `it` / `at`: the element around the cursor `cur`, which may be on its tags. `it` is what is between them.
+/// `count`: which element, from the inside out.
+///
+/// e.g., in `<hkparam name="a">null</hkparam>`: `cit` changes `null`
+pub(super) fn tag_object(buf: Buffer<'_>, cur: usize, count: usize, around: bool) -> Option<Range<usize>> {
+    let end_of_tag = |at: usize| buf.after(at).find(|(_, c)| *c == '>').map(|(at, _)| at.saturating_add(1));
+    // The start tags at or before the cursor whose element does not end before it.
+    let mut starts =
+        buf.back_from(cur.saturating_add(1).min(buf.len())).filter(|(_, c)| *c == '<').filter_map(|(at, _)| {
+            let is_start = tag_of(buf.from(at)).is_some_and(|tag| !tag.closing);
+            let close = is_start.then(|| matching_tag(buf, at)).flatten()?;
+            let element = at..end_of_tag(close)?;
+            element.contains(&cur).then_some((element, close))
+        });
+    let (element, close) = starts.nth(count.saturating_sub(1))?;
+
+    if around { Some(element) } else { Some(end_of_tag(element.start)?..close) }
 }
 
 #[cfg(test)]

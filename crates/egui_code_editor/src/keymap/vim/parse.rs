@@ -175,6 +175,7 @@ const fn object_kind(key: char) -> Option<ObjectKind> {
         'w' => ObjectKind::Word,
         'W' => ObjectKind::BigWord,
         'p' => ObjectKind::Paragraph,
+        't' => ObjectKind::Tag,
         '"' | '\'' | '`' => ObjectKind::Quote(key),
         '(' | ')' | 'b' => ObjectKind::Pair('(', ')'),
         '[' | ']' => ObjectKind::Pair('[', ']'),

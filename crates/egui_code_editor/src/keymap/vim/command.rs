@@ -136,6 +136,8 @@ pub(super) enum ObjectKind {
     Word,
     /// `W`
     BigWord,
+    /// `t`: an XML element
+    Tag,
     /// `p`
     Paragraph,
     /// `"`, `'`, `` ` ``

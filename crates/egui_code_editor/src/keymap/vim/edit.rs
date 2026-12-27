@@ -15,6 +15,12 @@ impl VimState {
         } else {
             (range.start, range.end.min(buf.len()))
         };
+        if start == end && !linewise && op == Operator::Change {
+            // Nothing to take out, but a place to type at: `cit` in `<a></a>`, `ci"` in `""`.
+            self.cursor = start;
+            self.mode = Mode::Insert;
+            return;
+        }
         if start > end || (start == end && !linewise) {
             return;
         }
