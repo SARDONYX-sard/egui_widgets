@@ -258,13 +258,98 @@ fn inline(ui: &mut egui::Ui, text: &str, links: &mut Vec<egui::Response>) {
     }
 }
 
-/// Plain text, which can break after each space. Only while it is shown, so few labels per frame.
+/// Plain text, which can break after each space, and between the characters of a script without spaces.
+/// Only while it is shown, so few labels per frame.
 ///
 /// e.g. `#0106, #0107` -> `#0106, ` and `#0107`
 fn plain(ui: &mut egui::Ui, text: &str) {
     for word in text.split_inclusive(' ') {
-        ui.label(word);
+        if word.contains(is_cjk) {
+            cjk_word(ui, word);
+        } else {
+            ui.label(word);
+        }
     }
+}
+
+/// A text without spaces, in as few labels as there are rows to fill.
+///
+/// As one label it went to the next row as a whole, which left the row of a `` `code` `` before it half empty:
+/// ```text
+/// • globに`mods/*`     -> • globに`mods/*`を使うと、正しく
+///   を使うと、正しく..       ..
+/// ```
+fn cjk_word(ui: &mut egui::Ui, word: &str) {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let mut rest = word;
+    while !rest.is_empty() {
+        let galley = ui.painter().layout_no_wrap(rest.to_owned(), font.clone(), egui::Color32::PLACEHOLDER);
+        let fit = |width| fitting_len(rest, &galley, width);
+        // Nothing fits behind what is in the row: the label goes to the next one, which is as wide as the line.
+        let len = fit(ui.available_size_before_wrap().x)
+            .or_else(|| fit(ui.max_rect().width()))
+            .or_else(|| breaks(rest).next())
+            .unwrap_or(rest.len());
+
+        let (row, after) = rest.split_at(len);
+        ui.label(row);
+        rest = after;
+    }
+}
+
+/// The length in bytes of the longest start of `text` that is at most `width` wide and ends where a row may.
+fn fitting_len(text: &str, galley: &egui::Galley, width: f32) -> Option<usize> {
+    // The width of a popup comes from its rows, rounded: without this, a row that just fit breaks in the next frame.
+    const TOLERANCE: f32 = 0.1;
+
+    let width = width + TOLERANCE;
+    if galley.size().x <= width {
+        return Some(text.len());
+    }
+    let glyphs = &galley.rows.first()?.row.glyphs; // one for each character
+    let fitting = glyphs.iter().take_while(|glyph| glyph.max_x() <= width);
+    let max_len: usize = fitting.map(|glyph| glyph.chr.len_utf8()).sum();
+    breaks(text).take_while(|&len| len <= max_len).last()
+}
+
+/// Where a row may end in `text`, in bytes.
+///
+/// e.g. `modの「名前」。` -> after `mod`, `の`, `「名`: not after `「`, and not before `」` and `。`
+fn breaks(text: &str) -> impl Iterator<Item = usize> {
+    text.char_indices().zip(text.chars().skip(1)).filter_map(|((index, before), after)| {
+        let can_break = (is_cjk(before) || is_cjk(after)) && !is_opening(before) && !never_starts_row(after);
+        can_break.then(|| index.saturating_add(before.len_utf8()))
+    })
+}
+
+/// A character of a script without spaces between words, or of its punctuation.
+const fn is_cjk(c: char) -> bool {
+    matches!(c,
+        '\u{3000}'..='\u{30FF}' // punctuation, hiragana, katakana
+        | '\u{3400}'..='\u{9FFF}' // ideographs
+        | '\u{F900}'..='\u{FAFF}' // compatibility ideographs
+        | '\u{FF00}'..='\u{FFEF}' // full width forms
+    )
+}
+
+const fn is_opening(c: char) -> bool {
+    matches!(
+        c,
+        '(' | '[' | '{' | '「' | '『' | '【' | '〈' | '《' | '〔' | '\u{FF08}' | '\u{FF3B}' | '\u{FF5B}' // full width `(` `[` `{`
+    )
+}
+
+/// Closing brackets, punctuation, small kana and the long vowel mark.
+const fn never_starts_row(c: char) -> bool {
+    matches!(
+        c,
+        ')' | ']' | '}' | '」' | '』' | '】' | '〉' | '》' | '〕'
+        | '\u{FF09}' | '\u{FF3D}' | '\u{FF5D}' // full width `)` `]` `}`
+        | '、' | '。' | '・' | ',' | '.' | ':' | ';' | '!' | '?'
+        | '\u{FF0C}' | '\u{FF0E}' | '\u{FF1A}' | '\u{FF1B}' | '\u{FF01}' | '\u{FF1F}' // full width `,` `.` `:` `;` `!` `?`
+        | 'ー' | '々' | 'ぁ' | 'ぃ' | 'ぅ' | 'ぇ' | 'ぉ' | 'っ' | 'ゃ' | 'ゅ' | 'ょ'
+        | 'ァ' | 'ィ' | 'ゥ' | 'ェ' | 'ォ' | 'ッ' | 'ャ' | 'ュ' | 'ョ'
+    )
 }
 
 /// `⟦class|hkbFoo⟧rest` -> `(class, hkbFoo, rest)`
@@ -428,6 +513,25 @@ mod tests {
         let labels = frames.last().unwrap();
         let tops: Vec<f32> = labels.iter().flatten().map(|row| row.top()).collect();
         assert!(tops.windows(2).any(|pair| pair[1] > pair[0] + 1.0), "more than one row: {tops:?}");
+    }
+
+    #[test]
+    fn a_text_without_spaces_goes_on_behind_code() {
+        let text = "- `MO2/mods/*`を使うと、正しくパッチされない可能性があります";
+        let frames = text_rows(text, 220.0);
+        let labels = frames.last().unwrap();
+        let (code, after) = (labels[1][0], labels[2][0]);
+        assert!((code.center().y - after.center().y).abs() < 3.0, "beside the code: {labels:?}");
+        assert!(labels.len() > 3, "the rest is on the next rows: {labels:?}");
+        assert!(labels.iter().flatten().all(|row| row.right() <= 20.0 + 220.0 + 20.0), "none sticks out: {labels:?}");
+        assert_eq!(frames[2], frames[3], "the same in each frame");
+    }
+
+    #[test]
+    fn rows_do_not_end_before_punctuation_or_after_an_opening_bracket() {
+        let parts = |text: &str| breaks(text).map(|len| text[..len].to_owned()).collect::<Vec<_>>();
+        assert_eq!(parts("modの「名前」。"), ["mod", "modの", "modの「名"]);
+        assert!(parts("words").is_empty());
     }
 
     /// e.g. `- hellooooo...`: the bullet was alone on the first row and the word below it.
