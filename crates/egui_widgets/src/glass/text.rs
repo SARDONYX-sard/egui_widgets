@@ -18,10 +18,20 @@ pub struct TextEdit<'a> {
     char_limit: usize,
     interactive: bool,
     height: f32,
+    /// See [`Self::label`].
+    label: Option<egui::WidgetText>,
 }
 
 /// Default of [`TextEdit::height`] and [`NumberInput::height`]: `h-8`.
 const FIELD_HEIGHT: f32 = 32.0;
+
+/// Of the text of a field that cannot be changed. Of the text color, as a theme may have a secondary one that is nearly
+/// the same: 0.6 is seen beside the text of other fields, and clearer than a hint.
+const READ_ONLY_ALPHA: f32 = 0.6;
+
+/// The height of a [`TextEdit`] with a label: a line of the small font (11.5 points, at most 16 high with the fonts of
+/// CJK), the text (14 points, at most 24 with its margin), and the line below.
+pub const LABELED_FIELD_HEIGHT: f32 = 42.0;
 
 impl std::fmt::Debug for TextEdit<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -41,7 +51,28 @@ impl<'a> TextEdit<'a> {
             char_limit: usize::MAX,
             interactive: true,
             height: FIELD_HEIGHT,
+            label: None,
         }
+    }
+
+    /// A small label above the text (not in egui), so that it is clear which field it is of. In place of the frame there
+    /// is a line below: in a frame the label is hard to tell from the text.
+    /// The field gets [`LABELED_FIELD_HEIGHT`]; for another one call [`Self::height`] after this.
+    /// ```text
+    /// Output
+    /// D:\out
+    /// ────────────────
+    /// ```
+    /// The line has the accent color with the keyboard focus. It is dotted, and the text is darker, if the text cannot
+    /// be changed (a `&str`, or [`Self::interactive`] is off), so that nobody waits for a cursor.
+    ///
+    /// As in Material UI the label is in the place of the text, as large as it, while there is nothing else to see: no
+    /// text, no [`Self::hint_text`] and no keyboard focus.
+    #[inline]
+    pub fn label(mut self, label: impl Into<egui::WidgetText>) -> Self {
+        self.label = Some(label.into());
+        self.height = LABELED_FIELD_HEIGHT;
+        self
     }
 
     /// The field's height (not in egui), e.g. smaller in a dense list.
@@ -99,16 +130,27 @@ impl egui::Widget for TextEdit<'_> {
         let theme = Palette::get(ui.ctx());
 
         let width = self.desired_width.unwrap_or_else(|| ui.available_width());
-        let (outer_rect, inner_rect) = field_frame(ui, &theme, egui::vec2(width, self.height));
+        let size = egui::vec2(width, self.height);
+        let (outer_rect, text_rect) =
+            if self.label.is_some() { labeled_field(ui, size) } else { field_frame(ui, &theme, size) };
+        let is_editable = self.interactive && self.text.is_mutable();
+        let text_margin = if self.label.is_some() { 0 } else { 4 };
+        // Below the text, which gets the clicks on itself.
+        let label = self.label.map(|label| {
+            let field = ui.interact(outer_rect, ui.next_auto_id().with("field"), egui::Sense::click());
+            (label, if is_editable { field.on_hover_cursor(egui::CursorIcon::Text) } else { field })
+        });
+        let is_blank = self.text.as_str().is_empty() && self.hint_text.is_empty();
+
         let mut child_ui = ui.new_child(
-            egui::UiBuilder::new().max_rect(inner_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
+            egui::UiBuilder::new().max_rect(text_rect).layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
 
         let mut text_edit = egui::TextEdit::singleline(self.text)
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 2)))
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(text_margin, 2)))
             .hint_text(self.hint_text)
-            .text_color(theme.text)
-            .desired_width(inner_rect.width())
+            .text_color(if is_editable { theme.text } else { theme.text.gamma_multiply(READ_ONLY_ALPHA) })
+            .desired_width(child_ui.available_width())
             .password(self.password)
             .char_limit(self.char_limit)
             .interactive(self.interactive);
@@ -116,7 +158,19 @@ impl egui::Widget for TextEdit<'_> {
             text_edit = text_edit.id_salt(id_salt);
         }
         let response = child_ui.add(text_edit);
-        if response.has_focus() {
+        if let Some((label, field)) = label {
+            if field.clicked() && is_editable {
+                response.request_focus();
+            }
+            let is_above = !is_blank || response.has_focus();
+            let above = ui.ctx().animate_bool(response.id.with("label"), is_above);
+            field_name(ui, &theme, &label, (outer_rect, text_rect), above);
+            if is_editable {
+                field_line(ui, &theme, outer_rect, response.has_focus());
+            } else {
+                dotted_line(ui, &theme, outer_rect);
+            }
+        } else if response.has_focus() {
             field_focus(ui, &theme, outer_rect);
         }
         response
@@ -143,6 +197,55 @@ fn field_frame(ui: &mut egui::Ui, theme: &Palette, size: egui::Vec2) -> (egui::R
         egui::pos2(outer_rect.max.x - h_padding, outer_rect.max.y - v_padding),
     );
     (outer_rect, inner_rect)
+}
+
+/// Allocates a field with a label. Returns `(all of it, the place of the text)`.
+fn labeled_field(ui: &mut egui::Ui, size: egui::Vec2) -> (egui::Rect, egui::Rect) {
+    let (outer_rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let mut text_rect = outer_rect;
+    text_rect.min.y += ui.text_style_height(&egui::TextStyle::Small);
+    text_rect.max.y -= 2.0; // The line while it has the keyboard.
+    (outer_rect, text_rect)
+}
+
+/// The line below a field with a label: clearer while pointed at, and thick in the accent color with the keyboard.
+fn field_line(ui: &egui::Ui, theme: &Palette, field: egui::Rect, has_focus: bool) {
+    let line = if has_focus {
+        egui::Stroke::new(2.0_f32, theme.accent)
+    } else if ui.rect_contains_pointer(field) {
+        egui::Stroke::new(1.0_f32, theme.text2)
+    } else {
+        egui::Stroke::new(1.0_f32, theme.text3)
+    };
+    ui.painter().hline(field.x_range(), field.bottom() - line.width / 2.0, line);
+}
+
+/// The line below a field with a label that cannot be changed.
+fn dotted_line(ui: &egui::Ui, theme: &Palette, field: egui::Rect) {
+    let y = field.bottom() - 0.5;
+    let ends = [egui::pos2(field.left(), y), egui::pos2(field.right(), y)];
+    ui.painter().extend(egui::Shape::dashed_line(&ends, egui::Stroke::new(1.0_f32, theme.text3), 2.0, 3.0));
+}
+
+/// The label of a field, cut off with `…` if it is too long. `above`: 0.0 is in the place of the text, 1.0 is small at
+/// the top, and it is on its way in between.
+fn field_name(
+    ui: &egui::Ui,
+    theme: &Palette,
+    label: &egui::WidgetText,
+    (field, text): (egui::Rect, egui::Rect),
+    above: f32,
+) {
+    let size = |style: egui::TextStyle| style.resolve(ui.style()).size;
+    // In steps of half a point: each size of a glyph takes its place in the font texture.
+    let font_size = egui::lerp(size(egui::TextStyle::Body)..=size(egui::TextStyle::Small), above);
+    let font = egui::FontId::proportional((font_size * 2.0).round() / 2.0);
+
+    let galley = label.clone().into_galley(ui, Some(egui::TextWrapMode::Truncate), field.width(), font);
+
+    let in_text = text.center().y - galley.size().y / 2.0;
+    let top = egui::lerp(in_text..=field.top(), above);
+    ui.painter().galley(egui::pos2(field.left(), top), galley, theme.text2);
 }
 
 /// The border of a field with the keyboard: clear, but without the accent, which would draw the eye
@@ -275,5 +378,61 @@ impl egui::Widget for Label {
         }
 
         response
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Draws a field with the label `Output` until nothing moves. Returns the top of the label.
+    fn label_top(ctx: &egui::Context, text: &mut String, hint: &str, press: Option<egui::Pos2>) -> f32 {
+        let mut top = f32::NAN;
+        for frame in 0..20_u8 {
+            let events = match (press, frame) {
+                (Some(pos), 1 | 2) => {
+                    let (button, modifiers) = (egui::PointerButton::Primary, egui::Modifiers::NONE);
+                    let press = egui::Event::PointerButton { pos, button, pressed: frame == 1, modifiers };
+                    vec![egui::Event::PointerMoved(pos), press]
+                }
+                _ => Vec::new(),
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 100.0))),
+                time: Some(f64::from(frame) * 0.1), // A press of 0.1 s: a long one is no click.
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                ui.add(TextEdit::singleline(text).hint_text(hint).label("Output"));
+            });
+            output.textures_delta.clear(); // No renderer to hand the font atlas to.
+            for shape in output.shapes {
+                if let egui::Shape::Text(shape) = shape.shape
+                    && shape.galley.text() == "Output"
+                {
+                    top = shape.pos.y;
+                }
+            }
+        }
+        top
+    }
+
+    #[test]
+    fn the_label_is_in_the_place_of_the_text_while_there_is_nothing_else() {
+        let blank = label_top(&egui::Context::default(), &mut String::new(), "", None);
+        let filled = label_top(&egui::Context::default(), &mut "D:/out".to_owned(), "", None);
+        let hinted = label_top(&egui::Context::default(), &mut String::new(), "e.g. D:/out", None);
+        assert!(filled + 5.0 < blank, "{filled} {blank}");
+        assert!((filled - hinted).abs() < 0.1, "{filled} {hinted}");
+    }
+
+    #[test]
+    fn a_click_anywhere_in_the_field_moves_the_label_up() {
+        let filled = label_top(&egui::Context::default(), &mut "D:/out".to_owned(), "", None);
+        for y in [3.0, LABELED_FIELD_HEIGHT / 2.0, LABELED_FIELD_HEIGHT - 3.0] {
+            let clicked = label_top(&egui::Context::default(), &mut String::new(), "", Some(egui::pos2(100.0, y)));
+            assert!((filled - clicked).abs() < 0.1, "{y}: {filled} {clicked}");
+        }
     }
 }

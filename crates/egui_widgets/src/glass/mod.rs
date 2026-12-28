@@ -18,7 +18,7 @@ pub use self::{
     palette_editor::palette_editor,
     select::ComboBox,
     table::TableHead,
-    text::{Label, NumberInput, TextEdit, field_label, field_row},
+    text::{LABELED_FIELD_HEIGHT, Label, NumberInput, TextEdit, field_label, field_row},
 };
 
 pub fn menu_button<R>(
