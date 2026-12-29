@@ -3,6 +3,7 @@
 //! - [`shadcn`]: shadcn/ui-styled drop-ins for egui widgets (`Button`, `ComboBox`, ...)
 //! - [`markdown`]: tiny Markdown renderer for tooltips
 //! - [`notify`]: colored one-line notification state
+//! - [`scroll`]: scrolls a list to a place without a bounce
 //! - [`EditorTab`]: a tab of an editor, as VS Code draws them; [`preview_tabs`]: the tabs it keeps
 //!
 //! [`glass`] combines egui_glass controls with editor fields, tables and dialogs.
@@ -12,6 +13,7 @@ pub mod glass;
 pub mod markdown;
 pub mod notify;
 pub mod preview_tabs;
+pub mod scroll;
 pub mod shadcn;
 pub mod text;
 

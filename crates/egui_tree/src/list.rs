@@ -2,12 +2,13 @@
 //!
 //! ```text
 //! let height = list::row_height(ui);
-//! let mut scroll = egui::ScrollArea::vertical();
-//! if let Some(y) = list::offset_to_show(cursor, (height, spacing), rows.len(), state.scroll, 0) {
-//!     scroll = scroll.vertical_scroll_offset(y);      // just enough to show the cursor's row
-//! }
-//! let output = scroll.show_rows(ui, height, rows.len(), |ui, range| {
-//!     for row in range { list::fixed_row(ui, height, |ui| { /* the row */ }); }
+//! // Just enough to show the cursor's row.
+//! let offset = list::offset_to_show(cursor, (height, spacing), rows.len(), state.scroll, 0);
+//! // Not `vertical_scroll_offset`: it bounces when rows were just added.
+//! let output = egui_widgets::scroll::show_at(ui, egui::ScrollArea::vertical(), offset, |ui, area| {
+//!     area.show_rows(ui, height, rows.len(), |ui, range| {
+//!         for row in range { list::fixed_row(ui, height, |ui| { /* the row */ }); }
+//!     })
 //! });
 //! state.scroll.note(&output);
 //! ```

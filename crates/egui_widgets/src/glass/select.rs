@@ -33,12 +33,10 @@ fn scroll_items<R>(
     reset: bool,
     add_contents: impl FnOnce(&mut egui::Ui) -> R,
 ) -> R {
-    let mut area =
-        egui::ScrollArea::vertical().id_salt("combo_items").max_height(max_height).auto_shrink([false, true]);
-    if reset {
-        area = area.vertical_scroll_offset(0.0);
-    }
-    area.show(ui, |ui| menu_rows(ui, add_contents)).inner
+    let area = egui::ScrollArea::vertical().id_salt("combo_items").max_height(max_height).auto_shrink([false, true]);
+    crate::scroll::show_at(ui, area, reset.then_some(0.0), |ui, area| {
+        area.show(ui, |ui| menu_rows(ui, add_contents)).inner
+    })
 }
 
 /// A drop-down menu, like [`egui::ComboBox`].

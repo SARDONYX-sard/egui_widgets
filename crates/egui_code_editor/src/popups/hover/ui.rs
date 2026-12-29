@@ -209,14 +209,12 @@ fn show(ctx: &egui::Context, id: egui::Id, open: &mut Open, max_height: f32) -> 
                 let popup = ui.allocate_response(egui::Vec2::ZERO, egui::Sense::focusable_noninteractive());
                 // The room there is, is what the last frame took: a text that is a little taller than that
                 // must get more of it, not a scroll bar. So the least height to scroll at is the most.
-                let mut area = egui::ScrollArea::vertical()
+                let area = egui::ScrollArea::vertical()
                     .id_salt("hover_scroll")
                     .max_height(max_height)
                     .min_scrolled_height(max_height);
-                if let Some(offset) = open.scroll_to.take() {
-                    area = area.vertical_scroll_offset(offset);
-                }
-                let scrolled = area.show(ui, |ui| {
+                let offset = open.scroll_to.take();
+                let text = |ui: &mut egui::Ui| {
                     ui.set_max_width(480.0);
                     let links = popup_text(ui, &open.content);
                     if open.focused {
@@ -230,7 +228,8 @@ fn show(ctx: &egui::Context, id: egui::Id, open: &mut Open, max_height: f32) -> 
                     }
                     open.follow_link = false;
                     links.len()
-                });
+                };
+                let scrolled = egui_widgets::scroll::show_at(ui, area, offset, |ui, area| area.show(ui, text));
                 open.links = scrolled.inner;
                 open.can_scroll = scrolled.content_size.y > scrolled.inner_rect.height();
                 open.scroll_offset = scrolled.state.clamped_offset().y;
